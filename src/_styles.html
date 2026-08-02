@@ -2429,6 +2429,28 @@ body.page-class-report {
 .page-class-report .report-table.tight td { padding: .9mm 1mm; }
     .page-class-report .report-table.no-wrap th,
 .page-class-report .report-table.no-wrap td { white-space: nowrap; overflow-wrap: normal; }
+    .page-class-report .report-table.report-compact-rows tbody td {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      line-height: 1.05;
+    }
+    .page-class-report .report-table.report-compact-rows tbody td.report-wrap-cell {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .page-class-report .form-grid-table.report-compact-rows tbody td {
+      height: 5.6mm;
+      padding: .5mm .8mm;
+    }
+    .page-class-report .rubric-grid-table col.rubric-seq-col { width: 8mm; }
+    .page-class-report .rubric-grid-table col.rubric-id-col { width: 24mm; }
+    .page-class-report .rubric-grid-table col.rubric-name-col { width: 50mm; }
+    .page-class-report .rubric-grid-table col.rubric-total-col { width: 12mm; }
+    .page-class-report .rubric-grid-table col.rubric-result-col { width: 22mm; }
+    .page-class-report .rubric-grid-table tbody td:last-child {
+      font-size: 11px;
+      font-weight: 600;
+    }
     .page-class-report .muted-note { color: #333; font-size: 15px; margin-top: 2mm; }
     .page-class-report .form-page { padding-top: 15mm; }
     .page-class-report .form-page .report-page-title,

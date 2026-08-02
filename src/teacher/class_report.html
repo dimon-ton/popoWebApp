@@ -393,12 +393,12 @@ function pageReferenceCover(d, n) {
       '<span class="meta-label">ครูประจำชั้น</span><span class="meta-value" style="grid-column:2/7">' + blank(d.homeroom_teacher_name) + '</span>' +
     '</div>' +
     '<div style="fon  t-weight:700;font-size:20px;margin-bottom:1mm">สรุปผลการประเมิน</div>' +
-    '<table class="report-table form-summary-table"><thead><tr><th rowspan="2" style="width:28mm">จำนวนนักเรียน</th><th colspan="8">ระดับผลการเรียน</th><th colspan="2" style="width:34mm">กิจกรรมพัฒนาผู้เรียน</th><th colspan="2">ผลการประเมิน</th></tr><tr>' + gradeHeader + '<th>ผ่าน</th><th>ไม่ผ่าน</th><th>ร</th><th>มส</th></tr></thead>' +
+    '<table class="report-table form-summary-table report-compact-rows"><thead><tr><th rowspan="2" style="width:28mm">จำนวนนักเรียน</th><th colspan="8">ระดับผลการเรียน</th><th colspan="2" style="width:34mm">กิจกรรมพัฒนาผู้เรียน</th><th colspan="2">ผลการประเมิน</th></tr><tr>' + gradeHeader + '<th>ผ่าน</th><th>ไม่ผ่าน</th><th>ร</th><th>มส</th></tr></thead>' +
     '<tbody><tr><td>' + num(totalForPct) + '</td>' + countRow + '<td>' + num(devCounts['ผ่าน'] || 0) + '</td><td>' + num(devCounts['ไม่ผ่าน'] || 0) + '</td><td>' + num(devCounts['ร'] || 0) + '</td><td>' + num(devCounts['มส'] || 0) + '</td></tr>' +
     '<tr><td class="bold">คิดเป็นร้อยละ</td>' + pctRow + '<td>' + num(percentOf(devCounts['ผ่าน'] || 0, totalForPct)) + '</td><td>' + num(percentOf(devCounts['ไม่ผ่าน'] || 0, totalForPct)) + '</td><td>' + num(percentOf(devCounts['ร'] || 0, totalForPct)) + '</td><td>' + num(percentOf(devCounts['มส'] || 0, totalForPct)) + '</td></tr></tbody></table>' +
     '<div class="report-grid" style="margin-top:6mm">' +
-      '<table class="report-table"><thead><tr><th colspan="4">ผลการประเมินคุณลักษณะอันพึงประสงค์</th></tr><tr><th>3 = ดีเยี่ยม</th><th>2 = ดี</th><th>1 = ผ่าน</th><th>0 = ไม่ผ่าน</th></tr></thead><tbody><tr>' + charSummary.counts + '</tr><tr>' + charSummary.pcts + '</tr></tbody></table>' +
-      '<table class="report-table"><thead><tr><th colspan="4">ผลการประเมินการอ่านคิดวิเคราะห์และเขียน</th></tr><tr><th>3 = ดีเยี่ยม</th><th>2 = ดี</th><th>1 = ผ่าน</th><th>0 = ไม่ผ่าน</th></tr></thead><tbody><tr>' + rtwSummary.counts + '</tr><tr>' + rtwSummary.pcts + '</tr></tbody></table>' +
+      '<table class="report-table report-compact-rows"><thead><tr><th colspan="4">ผลการประเมินคุณลักษณะอันพึงประสงค์</th></tr><tr><th>3 = ดีเยี่ยม</th><th>2 = ดี</th><th>1 = ผ่าน</th><th>0 = ไม่ผ่าน</th></tr></thead><tbody><tr>' + charSummary.counts + '</tr><tr>' + charSummary.pcts + '</tr></tbody></table>' +
+      '<table class="report-table report-compact-rows"><thead><tr><th colspan="4">ผลการประเมินการอ่านคิดวิเคราะห์และเขียน</th></tr><tr><th>3 = ดีเยี่ยม</th><th>2 = ดี</th><th>1 = ผ่าน</th><th>0 = ไม่ผ่าน</th></tr></thead><tbody><tr>' + rtwSummary.counts + '</tr><tr>' + rtwSummary.pcts + '</tr></tbody></table>' +
     '</div>' +
     '<div class="approval-heading">การอนุมัติผลการเรียน</div>' +
     approvalBlock(d);
@@ -433,9 +433,9 @@ function pageReferenceBlankRoster(d, n) {
 
 function pageReferenceStudentRoster(d, n) {
   var rows = studentRows(d).map(function(s, i) {
-    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td>' + blank(s.citizen_id || '') + '</td><td class="left">' + blank(studentName(s)) + '</td><td>' + blank(formatStudentDob(s.dob)) + '</td><td class="left">' + blank(s.note || '') + '</td></tr>';
+    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td>' + blank(s.citizen_id || '') + '</td><td class="left report-wrap-cell">' + blank(studentName(s)) + '</td><td>' + blank(formatStudentDob(s.dob)) + '</td><td class="left report-wrap-cell">' + blank(s.note || '') + '</td></tr>';
   }).join('');
-  var body = '<div class="form-title">บัญชีรายชื่อนักเรียน</div><table class="report-table form-grid-table" style="width:176mm;margin-left:auto;margin-right:auto"><thead><tr><th style="width:9mm">ที่</th><th style="width:24mm">เลขประจำตัว</th><th style="width:38mm">หมายเลขบัตรประชาชน</th><th>ชื่อ - สกุล</th><th style="width:26mm">วันเดือนปีเกิด</th><th style="width:24mm">หมายเหตุ</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  var body = '<div class="form-title">บัญชีรายชื่อนักเรียน</div><table class="report-table form-grid-table report-compact-rows" style="width:176mm;margin-left:auto;margin-right:auto"><thead><tr><th style="width:9mm">ที่</th><th style="width:24mm">เลขประจำตัว</th><th style="width:38mm">หมายเลขบัตรประชาชน</th><th>ชื่อ - สกุล</th><th style="width:26mm">วันเดือนปีเกิด</th><th style="width:24mm">หมายเหตุ</th></tr></thead><tbody>' + rows + '</tbody></table>';
   return referenceShell(n, body);
 }
 
@@ -457,10 +457,10 @@ function pageReferenceAttendanceChunk(d, n, dates, startIndex) {
   var rows = (d.attendance_students || studentRows(d)).map(function(s, i) {
     var attendance = s.attendance || {};
     var marks = dates.map(function(date) { return '<td>' + blank(attendance[date] || '') + '</td>'; }).join('');
-    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td class="left">' + blank(studentName(s)) + '</td>' + marks + '</tr>';
+    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td class="left report-wrap-cell">' + blank(studentName(s)) + '</td>' + marks + '</tr>';
   }).join('');
   var weekLabel = startWeek === endWeek ? String(startWeek) : startWeek + ' - ' + endWeek;
-  var body = '<table class="report-table form-grid-table attendance-table"><thead><tr><th rowspan="3" style="width:8mm">เลขที่</th><th rowspan="3" style="width:23mm">เลขประจำตัว</th><th rowspan="3" class="student-name-head" style="width:54mm">ชื่อ - สกุล</th><th colspan="' + Math.max(1, dates.length) + '">สัปดาห์ที่ ' + weekLabel + '</th></tr><tr>' + attendanceMonthHeaders(dates) + '</tr><tr>' + attendanceDayHeaders(dates) + '</tr></thead><tbody>' + rows + '</tbody></table>' + attendanceHolidayNote(d);
+  var body = '<table class="report-table form-grid-table attendance-table report-compact-rows"><thead><tr><th rowspan="3" style="width:8mm">เลขที่</th><th rowspan="3" style="width:23mm">เลขประจำตัว</th><th rowspan="3" class="student-name-head" style="width:54mm">ชื่อ - สกุล</th><th colspan="' + Math.max(1, dates.length) + '">สัปดาห์ที่ ' + weekLabel + '</th></tr><tr>' + attendanceMonthHeaders(dates) + '</tr><tr>' + attendanceDayHeaders(dates) + '</tr></thead><tbody>' + rows + '</tbody></table>' + attendanceHolidayNote(d);
   return referenceShell(n, body, 'landscape-table');
 }
 
@@ -480,17 +480,17 @@ function pageReferenceScoreGrid(d, n) {
   var rows = (d.formative_students || studentRows(d)).map(function(s, i) {
     var cells = inds.map(function(ind) { return '<td>' + num(s.scores ? s.scores[ind.indicator_id] : '') + '</td>'; }).join('');
     while ((cells.match(/<td>/g) || []).length < 16) cells += '<td></td>';
-    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td class="left">' + blank(studentName(s)) + '</td><td></td>' + cells + '</tr>';
+    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td class="left report-wrap-cell">' + blank(studentName(s)) + '</td><td></td>' + cells + '</tr>';
   }).join('');
-  var body = '<table class="report-table form-grid-table score-grid-table"><thead><tr><th rowspan="3" style="width:8mm">เลขที่</th><th rowspan="3" style="width:60mm">ชื่อ - สกุล</th>' + rotatedTh('ตัวชี้วัดการเรียนรู้', 'rowspan="3"') + '<th colspan="16">คะแนนระหว่างเรียน</th></tr><tr><th colspan="16">ตัวชี้วัดการเรียนรู้/ผลการเรียนรู้ที่คาดหวัง</th></tr><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table>';
+  var body = '<table class="report-table form-grid-table score-grid-table report-compact-rows"><thead><tr><th rowspan="3" style="width:8mm">เลขที่</th><th rowspan="3" style="width:60mm">ชื่อ - สกุล</th>' + rotatedTh('ตัวชี้วัดการเรียนรู้', 'rowspan="3"') + '<th colspan="16">คะแนนระหว่างเรียน</th></tr><tr><th colspan="16">ตัวชี้วัดการเรียนรู้/ผลการเรียนรู้ที่คาดหวัง</th></tr><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table>';
   return referenceShell(n, body, 'landscape-table');
 }
 
 function pageReferenceScoreGridSummary(d, n) {
   var rows = (d.summative_students || studentRows(d)).map(function(s, i) {
-    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td class="left">' + blank(studentName(s)) + '</td><td></td><td>' + num(s.coursework) + '</td><td>' + num(s.midterm) + '</td><td>' + num(s.final) + '</td><td>' + num(s.total) + '</td><td class="bold">' + num(s.final_grade || s.computed_grade) + '</td><td></td></tr>';
+    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td class="left report-wrap-cell">' + blank(studentName(s)) + '</td><td></td><td>' + num(s.coursework) + '</td><td>' + num(s.midterm) + '</td><td>' + num(s.final) + '</td><td>' + num(s.total) + '</td><td class="bold">' + num(s.final_grade || s.computed_grade) + '</td><td></td></tr>';
   }).join('');
-  var body = '<div class="form-title">' + blank((meta(d).subj.subject_name || '') + '  ' + (meta(d).classLabel || '')) + '</div><table class="report-table form-grid-table score-grid-table"><thead><tr><th rowspan="3" style="width:8mm">เลขที่</th><th rowspan="3" style="width:58mm">ชื่อ - สกุล</th>' + rotatedTh('ตัวชี้วัดการเรียนรู้', 'rowspan="3"') + '<th colspan="4">รวมคะแนน</th>' + rotatedTh('ผลการเรียน', 'rowspan="3"') + rotatedTh('สอบแก้ตัว', 'rowspan="3"') + '</tr><tr><th>ระหว่างเรียน</th><th>สอบกลางภาค</th><th>สอบปลายภาค</th><th>ทั้งหมด</th></tr><tr><th>50</th><th>20</th><th>30</th><th>100</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  var body = '<div class="form-title">' + blank((meta(d).subj.subject_name || '') + '  ' + (meta(d).classLabel || '')) + '</div><table class="report-table form-grid-table score-grid-table report-compact-rows"><thead><tr><th rowspan="3" style="width:8mm">เลขที่</th><th rowspan="3" style="width:58mm">ชื่อ - สกุล</th>' + rotatedTh('ตัวชี้วัดการเรียนรู้', 'rowspan="3"') + '<th colspan="4">รวมคะแนน</th>' + rotatedTh('ผลการเรียน', 'rowspan="3"') + rotatedTh('สอบแก้ตัว', 'rowspan="3"') + '</tr><tr><th>ระหว่างเรียน</th><th>สอบกลางภาค</th><th>สอบปลายภาค</th><th>ทั้งหมด</th></tr><tr><th>50</th><th>20</th><th>30</th><th>100</th></tr></thead><tbody>' + rows + '</tbody></table>';
   return referenceShell(n, body, 'landscape-table');
 }
 
@@ -504,10 +504,12 @@ function pageReferenceCharacteristicsGrid(d, n) {
 
 function referenceRubricGrid(d, n, title, rowsData, fields) {
   var head = fields.map(function(f, i) { return '<th>' + (i + 1) + '</th>'; }).join('');
+  var scoreColumns = fields.map(function() { return '<col>'; }).join('');
+  var columns = '<colgroup><col class="rubric-seq-col"><col class="rubric-id-col"><col class="rubric-name-col">' + scoreColumns + '<col class="rubric-total-col"><col class="rubric-result-col"></colgroup>';
   var rows = rowsData.map(function(s, i) {
-    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td class="left">' + blank(studentName(s)) + '</td>' + fields.map(function(f) { return '<td>' + rubricNum(s[f]) + '</td>'; }).join('') + '<td>' + rubricNum(s.total) + '</td><td>' + blank(s.label) + '</td></tr>';
+    return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td class="left report-wrap-cell">' + blank(studentName(s)) + '</td>' + fields.map(function(f) { return '<td>' + rubricNum(s[f]) + '</td>'; }).join('') + '<td>' + rubricNum(s.total) + '</td><td>' + blank(s.label) + '</td></tr>';
   }).join('');
-  var body = '<table class="report-table form-grid-table"><thead><tr>' + rotatedTh('เลขที่', 'rowspan="2" style="width:8mm"') + '<th rowspan="2" style="width:24mm">เลขประจำตัว</th><th rowspan="2" style="width:54mm">ชื่อ - สกุล</th><th colspan="' + fields.length + '">' + escHtml(title) + '</th><th rowspan="2">รวม</th><th rowspan="2">ผล</th></tr><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table>' + rubricExplanation(title);
+  var body = '<table class="report-table form-grid-table report-compact-rows rubric-grid-table">' + columns + '<thead><tr>' + rotatedTh('เลขที่', 'rowspan="2"') + '<th rowspan="2">เลขประจำตัว</th><th rowspan="2">ชื่อ - สกุล</th><th colspan="' + fields.length + '">' + escHtml(title) + '</th><th rowspan="2">รวม</th><th rowspan="2">ผล</th></tr><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table>' + rubricExplanation(title);
   return referenceShell(n, body, 'landscape-table');
 }
 
@@ -550,7 +552,7 @@ function pageReferenceFinalSummary(d, n) {
   var rows = ['ดีเยี่ยม','ดี','ผ่านเกณฑ์','ไม่ผ่าน'].map(function(label, i) {
     return '<tr><td>' + blank(label) + '</td><td>' + num(chars[i] && chars[i].count || 0) + '</td><td>' + num(rtw[i] && rtw[i].count || 0) + '</td></tr>';
   }).join('');
-  var body = '<div class="description-block"><div style="font-weight:700;text-align:center">คะแนนสรุปผลการประเมิน</div><table class="report-table"><thead><tr><th>ระดับคุณภาพ</th><th>คุณลักษณะฯ</th><th>อ่าน คิดวิเคราะห์และเขียน</th></tr></thead><tbody>' + rows + '</tbody></table><br>' + gradeScaleTable() + '</div>';
+  var body = '<div class="description-block"><div style="font-weight:700;text-align:center">คะแนนสรุปผลการประเมิน</div><table class="report-table report-compact-rows"><thead><tr><th>ระดับคุณภาพ</th><th>คุณลักษณะฯ</th><th>อ่าน คิดวิเคราะห์และเขียน</th></tr></thead><tbody>' + rows + '</tbody></table><br>' + gradeScaleTable() + '</div>';
   return referenceShell(n, body);
 }
 
@@ -723,7 +725,7 @@ function lineRow(l1, v1, l2, v2) {
 }
 
 function gradeScaleTable() {
-  return '<table class="report-table"><tbody><tr><td>80-100</td><td>4</td><td>ดีเยี่ยม</td></tr><tr><td>75-79</td><td>3.5</td><td>ดีมาก</td></tr><tr><td>70-74</td><td>3</td><td>ดี</td></tr><tr><td>65-69</td><td>2.5</td><td>ค่อนข้างดี</td></tr><tr><td>60-64</td><td>2</td><td>ปานกลาง</td></tr><tr><td>55-59</td><td>1.5</td><td>พอใช้</td></tr><tr><td>50-54</td><td>1</td><td>ผ่านเกณฑ์ขั้นต่ำ</td></tr><tr><td>0-49</td><td>0</td><td>ไม่ผ่าน</td></tr></tbody></table>';
+  return '<table class="report-table report-compact-rows"><tbody><tr><td>80-100</td><td>4</td><td>ดีเยี่ยม</td></tr><tr><td>75-79</td><td>3.5</td><td>ดีมาก</td></tr><tr><td>70-74</td><td>3</td><td>ดี</td></tr><tr><td>65-69</td><td>2.5</td><td>ค่อนข้างดี</td></tr><tr><td>60-64</td><td>2</td><td>ปานกลาง</td></tr><tr><td>55-59</td><td>1.5</td><td>พอใช้</td></tr><tr><td>50-54</td><td>1</td><td>ผ่านเกณฑ์ขั้นต่ำ</td></tr><tr><td>0-49</td><td>0</td><td>ไม่ผ่าน</td></tr></tbody></table>';
 }
 
 function renderDevActivityEditor(d) {
