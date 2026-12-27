@@ -178,8 +178,10 @@ test.describe('Scheduled attendance', () => {
       await page.reload();
       await expect(page.locator('#termControls')).toBeVisible({ timeout: 20_000 });
       await page.locator('#semesterSelect').selectOption('1');
+      await expect(page.locator('#termDateRange')).toBeVisible({ timeout: 20_000 });
       await expect(page.locator('.attendance-date-fill-link[data-period="7"]')).toBeVisible({ timeout: 20_000 });
       await page.locator('#semesterSelect').selectOption('2');
+      await expect(page.locator('#termDateRange')).toBeVisible({ timeout: 20_000 });
       await expect(page.locator('.attendance-date-fill-link[data-period="8"]')).toBeVisible({ timeout: 20_000 });
       await expect(page.locator('.attendance-date-fill-link[data-period="7"]')).toHaveCount(0);
 
@@ -202,6 +204,8 @@ test.describe('Scheduled attendance', () => {
       expect(annual.term1.absent).toBe(1);
       expect(annual.term2.leave).toBe(1);
       expect(annual.total).toBe(2);
+      expect(annual.unchecked).toBeGreaterThanOrEqual(0);
+      expect(typeof annual.attendance_pct).toBe('number');
 
       await page.evaluate(({ academicYear }) => new Promise<void>((resolve, reject) => {
         const app = globalThis as any;

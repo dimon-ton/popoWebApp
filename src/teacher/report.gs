@@ -196,9 +196,10 @@ function getReportData(token, class_id, subject_id) {
 function buildReportAttendanceTerm_(term, classId, subjectId, students, studentSet, allAttendance, holidaySet) {
   if (!term || !term.configured) {
     return { semester: term ? term.semester : '', academic_year: term ? term.academic_year : '', configured: false,
+      scheduled_sessions: 0,
       sessions: [], students: students.map(function(student) {
         return { student_id: student.student_id, seq_no: student.seq_no, student_code: student.student_code || '',
-          full_name: student.full_name || '', present: 0, leave: 0, absent: 0, total: 0, attendance: {} };
+          full_name: student.full_name || '', present: 0, leave: 0, absent: 0, total: 0, scheduled: 0, unchecked: 0, attendance: {} };
       }), holiday_notes: [], summary: {} };
   }
   var schedule = subjectScheduleRows_(classId, subjectId, term);
@@ -208,23 +209,36 @@ function buildReportAttendanceTerm_(term, classId, subjectId, students, studentS
       sessions.push({ date: item.date, day_of_week: item.day_of_week, period: item.period, week: weekIndex + 1 });
     });
   });
+  var scheduledCount = sessions.length;
   var sessionSet = {};
   sessions.forEach(function(item) { sessionSet[item.date + '|' + item.period] = true; });
   var summary = summarizeReportAttendanceRows_(allAttendance, subjectId, studentSet, sessionSet, null);
+  var enrichedSummary = {};
   var reportStudents = students.map(function(student) {
     var totals = summary.totals[student.student_id] || { present: 0, leave: 0, absent: 0, total: 0 };
+    var unchecked = Math.max(0, scheduledCount - totals.total);
+    enrichedSummary[student.student_id] = {
+      present: totals.present,
+      leave: totals.leave,
+      absent: totals.absent,
+      total: totals.total,
+      scheduled: scheduledCount,
+      unchecked: unchecked
+    };
     return {
       student_id: student.student_id, seq_no: student.seq_no, student_code: student.student_code || '',
       full_name: student.full_name || '', present: totals.present, leave: totals.leave,
-      absent: totals.absent, total: totals.total, attendance: summary.by_student[student.student_id] || {}
+      absent: totals.absent, total: totals.total, scheduled: scheduledCount, unchecked: unchecked,
+      attendance: summary.by_student[student.student_id] || {}
     };
   });
   return {
     semester: term.semester, academic_year: term.academic_year, configured: true,
     start_date: formatDateISO(term.start_date), end_date: formatDateISO(term.end_date),
+    scheduled_sessions: scheduledCount,
     sessions: sessions, students: reportStudents,
     holiday_notes: getReportAttendanceHolidayNotes(sessions.map(function(item) { return item.date; })),
-    summary: summary.totals
+    summary: enrichedSummary
   };
 }
 
@@ -351,29 +365,83 @@ function getReportBookData(token, class_id, subject_id) {
 
   var attendance_terms = null;
   var attendance_annual_summary = [];
+  var studentMapForAudit = {};
+  students.forEach(function(student) {
+    studentMapForAudit[String(student.student_id)] = {
+      seq_no: student.seq_no,
+      full_name: student.full_name || String(student.student_id)
+    };
+  });
+  var attendance_audit = null;
+  var reportYear = String((d.school_info || {}).academic_year || '');
   if (isPrimaryAttendanceLevel_(d.class_info.level)) {
-    var reportYear = String((d.school_info || {}).academic_year || '');
     var termOne = resolveAttendanceTerm_('1', reportYear, d.class_info.level);
     var termTwo = resolveAttendanceTerm_('2', reportYear, d.class_info.level);
     attendance_terms = {
       '1': buildReportAttendanceTerm_(termOne, class_id, subject_id, students, studentSet, allAttendance, holidaySet),
       '2': buildReportAttendanceTerm_(termTwo, class_id, subject_id, students, studentSet, allAttendance, holidaySet)
     };
+    var term1Scheduled = Number(attendance_terms['1'].scheduled_sessions || 0);
+    var term2Scheduled = Number(attendance_terms['2'].scheduled_sessions || 0);
+    var scheduledTotal = term1Scheduled + term2Scheduled;
     attendance_annual_summary = students.map(function(student) {
-      var one = attendance_terms['1'].summary[student.student_id] || { present: 0, leave: 0, absent: 0, total: 0 };
-      var two = attendance_terms['2'].summary[student.student_id] || { present: 0, leave: 0, absent: 0, total: 0 };
+      var one = attendance_terms['1'].summary[student.student_id] || { present: 0, leave: 0, absent: 0, total: 0, scheduled: term1Scheduled, unchecked: term1Scheduled };
+      var two = attendance_terms['2'].summary[student.student_id] || { present: 0, leave: 0, absent: 0, total: 0, scheduled: term2Scheduled, unchecked: term2Scheduled };
+      var present = one.present + two.present;
+      var leave = one.leave + two.leave;
+      var absent = one.absent + two.absent;
+      var total = one.total + two.total;
+      var unchecked = Math.max(0, scheduledTotal - total);
+      var attendancePct = total > 0
+        ? (scheduledTotal > 0 ? Math.round(present * 10000 / scheduledTotal) / 100 : Math.round(present * 10000 / total) / 100)
+        : '';
       return {
         student_id: student.student_id, seq_no: student.seq_no, student_code: student.student_code || '', full_name: student.full_name || '',
         term1: one, term2: two,
-        present: one.present + two.present, leave: one.leave + two.leave,
-        absent: one.absent + two.absent, total: one.total + two.total
+        present: present, leave: leave, absent: absent, total: total,
+        scheduled: scheduledTotal, unchecked: unchecked, attendance_pct: attendancePct
       };
     });
+    if (typeof inspectSubjectAttendanceAnomalies_ === 'function') {
+      var combinedSessions = {};
+      ['1', '2'].forEach(function(sem) {
+        (attendance_terms[sem].sessions || []).forEach(function(item) {
+          combinedSessions[item.date + '|' + item.period] = true;
+        });
+      });
+      var auditRanges = [];
+      [termOne, termTwo].forEach(function(t) {
+        if (t && t.configured && t.start_date && t.end_date) {
+          auditRanges.push({
+            semester: t.semester,
+            start_date: formatDateISO(t.start_date),
+            end_date: formatDateISO(t.end_date)
+          });
+        }
+      });
+      attendance_audit = inspectSubjectAttendanceAnomalies_(
+        allAttendance, subject_id, studentMapForAudit, combinedSessions, auditRanges, reportYear
+      );
+    }
     // Keep legacy fields for older consumers, bound to the globally selected term.
     var selected = attendance_terms[String((d.school_info || {}).semester || '1')] || attendance_terms['1'];
     attendance_sessions = selected.sessions;
     attendance_holiday_notes = selected.holiday_notes;
     attendance_students = selected.students;
+  } else if (typeof inspectSubjectAttendanceAnomalies_ === 'function') {
+    var secAuditRanges = [];
+    if (attendanceCalendar.length) {
+      secAuditRanges.push({
+        semester: String(scheduleTerm.semester || ''),
+        start_date: attendanceCalendar[0].date,
+        end_date: attendanceCalendar[attendanceCalendar.length - 1].date
+      });
+    }
+    var secSessionSet = {};
+    Object.keys(attendanceCalendarSet).forEach(function(key) { secSessionSet[key] = true; });
+    attendance_audit = inspectSubjectAttendanceAnomalies_(
+      allAttendance, subject_id, studentMapForAudit, secSessionSet, secAuditRanges, reportYear
+    );
   }
 
   var charMap = {};
@@ -416,6 +484,7 @@ function getReportBookData(token, class_id, subject_id) {
   d.attendance_students = attendance_students;
   d.attendance_terms = attendance_terms;
   d.attendance_annual_summary = attendance_annual_summary;
+  d.attendance_audit = attendance_audit;
   d.characteristics_students = characteristics_students;
   d.readthinkwrite_students = readthinkwrite_students;
   d.report_generated_at = new Date().toISOString();
@@ -429,6 +498,7 @@ function reportValueOrBlank(value) {
 function summarizeReportAttendanceRows_(rows, subjectId, studentSet, sessionSet, yearDateSet) {
   var totals = {};
   var byStudent = {};
+  var seenKeys = {};
   Object.keys(studentSet).forEach(function(studentId) {
     totals[studentId] = { present: 0, leave: 0, absent: 0, total: 0 };
     byStudent[studentId] = {};
@@ -444,6 +514,9 @@ function summarizeReportAttendanceRows_(rows, subjectId, studentSet, sessionSet,
     if (yearDateSet && !yearDateSet[dateStr]) return;
     var key = dateStr + '|' + period;
     if (!sessionSet || !sessionSet[key]) return;
+    var dedupeKey = studentId + '|' + key;
+    if (seenKeys[dedupeKey]) return;
+    seenKeys[dedupeKey] = true;
     var bucket = totals[studentId];
     if (status === '/') bucket.present++;
     else if (status === 'ล') bucket.leave++;

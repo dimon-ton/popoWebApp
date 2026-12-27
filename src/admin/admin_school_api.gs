@@ -260,9 +260,45 @@ function getAcademicTermSuggestedAttendanceDays(token, start_date, end_date) {
   return counted;
 }
 
-function serverSaveAcademicTerms(token, academic_year, terms) {
-  var session = getSession(token);
-  if (!session || session.role !== 'admin') throw new Error('ไม่มีสิทธิ์');
+function isPrimaryLevelForTermImpact_(level) {
+  return /^ป\.[1-6]$/.test(String(level || '').replace(/\s+/g, ''));
+}
+
+function buildAcademicTermDateSet_(startIso, endIso, requiredDays, holidaySet) {
+  var dateSet = {};
+  var startMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(startIso || ''));
+  var endMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(endIso || ''));
+  if (!startMatch || !endMatch) return dateSet;
+  var cursor = new Date(Number(startMatch[1]), Number(startMatch[2]) - 1, Number(startMatch[3]));
+  var last = new Date(Number(endMatch[1]), Number(endMatch[2]) - 1, Number(endMatch[3]));
+  if (isNaN(cursor.getTime()) || isNaN(last.getTime()) || last.getTime() < cursor.getTime()) return dateSet;
+  var daysText = String(requiredDays === undefined || requiredDays === null ? '' : requiredDays).trim();
+  var parsedLimit = daysText === '' ? 0 : Number(daysText);
+  var hasLimit = Number.isSafeInteger(parsedLimit) && parsedLimit > 0;
+  var limit = hasLimit ? Math.min(parsedLimit, 130) : 0;
+  var counted = 0;
+  holidaySet = holidaySet || {};
+  while (cursor.getTime() <= last.getTime() && (!hasLimit || counted < limit)) {
+    var iso = cursor.getFullYear() + '-' + ('0' + (cursor.getMonth() + 1)).slice(-2) + '-' + ('0' + cursor.getDate()).slice(-2);
+    var weekday = cursor.getDay();
+    if (weekday !== 0 && weekday !== 6 && !holidaySet[iso]) {
+      dateSet[iso] = true;
+      counted++;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return dateSet;
+}
+
+function normalizeTermImpactStatus_(value) {
+  var status = String(value || '').trim();
+  if (status === '✓' || status === '✔' || status === 'มา' || status === 'มาเรียน') return '/';
+  if (status === 'ลา') return 'ล';
+  if (status === 'ขาด') return 'ข';
+  return status;
+}
+
+function collectAcademicTermsValidation_(academic_year, terms) {
   var year = String(academic_year || '').trim();
   if (!/^\d{4}$/.test(year)) throw new Error('กรุณาระบุปีการศึกษาเป็นตัวเลข 4 หลัก');
   if (!Array.isArray(terms)) throw new Error('ข้อมูลปฏิทินภาคเรียนไม่ถูกต้อง');
@@ -275,16 +311,143 @@ function serverSaveAcademicTerms(token, academic_year, terms) {
     submittedSemesters[item.semester] = true;
   });
   ensureAcademicTermsSchema_();
+  var existingTermsForYear = [];
   dbGetAll('AcademicTerms').forEach(function(row) {
     var semester = String(row.semester);
-    if (String(row.academic_year) !== year || bySemester[semester] || (semester !== '1' && semester !== '2')) return;
-    bySemester[semester] = normalizeAcademicTermInput_(year, row);
+    if (String(row.academic_year) !== year || (semester !== '1' && semester !== '2')) return;
+    var existingTerm = normalizeAcademicTermInput_(year, row);
+    existingTermsForYear.push(existingTerm);
+    if (!bySemester[semester]) bySemester[semester] = existingTerm;
   });
   var first = bySemester['1'];
   var second = bySemester['2'];
   if (first && second && !first.blank && !second.blank && first.start_date <= second.end_date && second.start_date <= first.end_date) {
     throw new Error('ช่วงวันที่ของภาคเรียนที่ 1 และ 2 ต้องไม่ทับซ้อนกัน');
   }
+  return {
+    year: year,
+    normalized: normalized,
+    bySemester: bySemester,
+    submittedSemesters: submittedSemesters,
+    existingTermsForYear: existingTermsForYear
+  };
+}
+
+function previewAcademicTermsImpact(token, academic_year, terms) {
+  var session = getSession(token);
+  if (!session || session.role !== 'admin') throw new Error('ไม่มีสิทธิ์');
+  var validation = collectAcademicTermsValidation_(academic_year, terms);
+  var year = validation.year;
+  var holidaySet = getHolidayDateSet();
+
+  var newAllowedDates = {};
+  ['1', '2'].forEach(function(semester) {
+    var item = validation.bySemester[semester];
+    if (!item || item.blank) return;
+    var termDates = buildAcademicTermDateSet_(item.start_date, item.end_date, item.required_attendance_days, holidaySet);
+    Object.keys(termDates).forEach(function(iso) { newAllowedDates[iso] = true; });
+  });
+
+  var existingTermDateSet = {};
+  validation.existingTermsForYear.forEach(function(item) {
+    if (!item || item.blank) return;
+    var termDates = buildAcademicTermDateSet_(item.start_date, item.end_date, item.required_attendance_days, holidaySet);
+    Object.keys(termDates).forEach(function(iso) { existingTermDateSet[iso] = true; });
+  });
+
+  var ceYear = Number(year) > 2500 ? Number(year) - 543 : Number(year);
+  var windowStart = ceYear + '-04-01';
+  var windowEnd = (ceYear + 1) + '-04-30';
+
+  var primaryClassMap = {};
+  dbGetAll('Classes').forEach(function(cls) {
+    if (!isPrimaryLevelForTermImpact_(cls.level)) return;
+    primaryClassMap[String(cls.class_id)] = String(cls.level || '').trim() + (cls.section ? '/' + String(cls.section).trim() : '');
+  });
+
+  var studentClassMap = {};
+  dbGetAll('Students').forEach(function(student) {
+    var cid = String(student.class_id || '');
+    if (primaryClassMap[cid]) studentClassMap[String(student.student_id)] = cid;
+  });
+
+  var subjectMap = {};
+  dbGetAll('Subjects').forEach(function(subject) {
+    var sid = String(subject.subject_id || '');
+    var cid = String(subject.class_id || '');
+    subjectMap[sid] = {
+      subject_id: sid,
+      subject_name: String(subject.subject_name || sid),
+      class_id: cid,
+      class_label: primaryClassMap[cid] || ''
+    };
+  });
+
+  var outOfRangeCount = 0;
+  var inRangeCount = 0;
+  var affectedBySubject = {};
+  var minDate = '';
+  var maxDate = '';
+  var sampleDateSet = {};
+  var sampleDates = [];
+
+  dbGetAll('Attendance').forEach(function(row) {
+    var status = normalizeTermImpactStatus_(row.status);
+    if (status !== '/' && status !== 'ล' && status !== 'ข') return;
+    var studentId = String(row.student_id || '');
+    var studentClassId = studentClassMap[studentId];
+    if (!studentClassId) return;
+    var date = normalizeSchoolDateValue(row.date);
+    if (!date) return;
+    var inScope = !!existingTermDateSet[date] || (date >= windowStart && date <= windowEnd);
+    if (!inScope) return;
+    if (newAllowedDates[date]) {
+      inRangeCount++;
+      return;
+    }
+    outOfRangeCount++;
+    if (!minDate || date < minDate) minDate = date;
+    if (!maxDate || date > maxDate) maxDate = date;
+    if (sampleDates.length < 5 && !sampleDateSet[date]) {
+      sampleDateSet[date] = true;
+      sampleDates.push(date);
+    }
+    var subjectId = String(row.subject_id || '');
+    if (!affectedBySubject[subjectId]) {
+      var info = subjectMap[subjectId] || { subject_id: subjectId, subject_name: subjectId, class_label: primaryClassMap[studentClassId] || '' };
+      affectedBySubject[subjectId] = {
+        subject_id: subjectId,
+        subject_name: info.subject_name,
+        class_label: info.class_label || primaryClassMap[studentClassId] || '',
+        count: 0
+      };
+    }
+    affectedBySubject[subjectId].count++;
+  });
+
+  sampleDates.sort();
+  var affectedSubjectsAll = Object.keys(affectedBySubject).map(function(id) { return affectedBySubject[id]; });
+  affectedSubjectsAll.sort(function(a, b) { return b.count - a.count || compareThaiText_(a.subject_name, b.subject_name); });
+
+  return {
+    academic_year: year,
+    out_of_range_count: outOfRangeCount,
+    in_range_count: inRangeCount,
+    affected_subject_count: affectedSubjectsAll.length,
+    affected_subjects: affectedSubjectsAll.slice(0, 10),
+    min_date: minDate,
+    max_date: maxDate,
+    sample_dates: sampleDates
+  };
+}
+
+function serverSaveAcademicTerms(token, academic_year, terms) {
+  var session = getSession(token);
+  if (!session || session.role !== 'admin') throw new Error('ไม่มีสิทธิ์');
+  var validation = collectAcademicTermsValidation_(academic_year, terms);
+  var year = validation.year;
+  var normalized = validation.normalized;
+  var submittedSemesters = validation.submittedSemesters;
 
   var lock = LockService.getDocumentLock() || LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('Could not acquire lock');

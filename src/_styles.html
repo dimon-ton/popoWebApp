@@ -2108,7 +2108,9 @@ body.page-login { display: flex; align-items: center; justify-content: center; m
     .page-login .form-group input { width: 100%; padding: 10px 12px; }
     .page-login .password-wrap { position: relative; }
     .page-login .password-wrap input { padding-right: 44px; }
-    .page-login .password-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; padding: 0; border: none; background: transparent; color: var(--text-muted); display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: var(--radius-sm); }
+    .page-login .password-wrap input::-ms-reveal { display: none; }
+    .page-login .password-wrap input::-ms-clear { display: none; }
+    .page-login .password-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; padding: 0; border: none; background: transparent; box-shadow: none; color: var(--text-muted); display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: var(--radius-sm); }
     .page-login .password-toggle:hover { background: var(--brand-hover); color: var(--brand); }
     .page-login .password-toggle svg { width: 19px; height: 19px; stroke: currentColor; }
     .page-login .login-btn { width: 100%; min-height: 44px; padding: 11px 20px; background: var(--button-brand); color: white; border: 1px solid transparent; border-radius: 999px; font-size: 15px; line-height: 1.3; font-family: inherit; cursor: pointer; margin-top: 8px; font-weight: 600; display: flex; justify-content: center; text-align: center; transition: background 0.15s, transform 0.12s, box-shadow 0.12s; box-shadow: var(--button-shadow); }
@@ -2520,6 +2522,25 @@ body.page-404 { display: flex; align-items: center; justify-content: center; min
     .page-class-attendance tfoot td.leave-count { color: #856404; }
     .page-class-attendance tfoot td.absent-count { color: #721c24; }
     .page-class-attendance td.total-col { background: #f9f9f9; font-weight: 700; color: var(--text); }
+    .page-class-attendance .term-date-range { font-size: 13px; color: var(--text-muted); padding: 2px 8px; border-radius: 999px; background: var(--bg-soft, #f1f5f9); white-space: nowrap; }
+    .attendance-audit-banner,
+    .page-class-report .attendance-audit-panel {
+      margin: 12px 0;
+      padding: 12px 14px;
+      border: 1px solid #f59e0b;
+      border-left: 4px solid #d97706;
+      border-radius: 8px;
+      background: #fffbeb;
+      color: #78350f;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .attendance-audit-details { margin-top: 8px; }
+    .attendance-audit-details summary { cursor: pointer; font-weight: 600; }
+    .attendance-audit-details table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; background: #fff; }
+    .attendance-audit-details th,
+    .attendance-audit-details td { border: 1px solid #fde68a; padding: 4px 8px; text-align: left; }
+    .attendance-audit-details th { background: #fef3c7; }
 
 
 /* ==========================================================================
@@ -3054,6 +3075,37 @@ body.page-class-report {
       min-width: 6mm;
       font-weight: 700;
       text-align: center;
+    }
+    .page-class-report .annual-attendance-meta {
+      margin: 0 0 2mm;
+      font-size: 11.5px;
+      color: #334155;
+      text-align: center;
+    }
+    .page-class-report .annual-attendance-table {
+      width: 100%;
+      font-size: 11px;
+      line-height: 1.15;
+      table-layout: fixed;
+    }
+    .page-class-report .annual-attendance-table th,
+    .page-class-report .annual-attendance-table td {
+      height: 4.8mm;
+      padding: .35mm .5mm;
+      overflow: hidden;
+      word-break: keep-all;
+    }
+    .page-class-report .annual-attendance-table th {
+      white-space: normal;
+      line-height: 1.15;
+      height: auto;
+      padding: .8mm .3mm;
+    }
+    .page-class-report .annual-attendance-table td.left {
+      text-align: left;
+      padding-left: 1mm;
+      white-space: nowrap;
+      text-overflow: ellipsis;
     }
     .page-class-report .signature-grid {
       display: grid;
@@ -3934,7 +3986,7 @@ function initTailwindPolish(root) {
   forEachMatch('.section-title', function(el) {
     addTailwindClasses(el, 'border-b border-school-line pb-2 text-sm font-bold text-school-blue');
   });
-  forEachMatch('button, .btn', function(el) {
+  forEachMatch('button:not(.password-toggle), .btn', function(el) {
     if (el.dataset.twEnhanced === '1') return;
     addTailwindClasses(el, 'box-border inline-flex max-w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-5 py-2 text-center text-sm font-medium leading-5 shadow-control transition hover:-translate-y-px focus:outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-60');
     el.dataset.twEnhanced = '1';

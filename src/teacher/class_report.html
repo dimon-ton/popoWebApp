@@ -42,6 +42,7 @@
   </div>
 
   <div id="reportContent" style="display:none">
+    <div id="reportAuditPanel" class="screen-panel" style="display:none"></div>
     <div class="report-preview-shell">
       <div class="a4-report-book" id="reportBook"></div>
     </div>
@@ -135,6 +136,57 @@ function loadReport() {
     .getReportBookData(TOKEN, CLASS_ID, SUBJECT_ID);
 }
 
+function reportAuditReasonLabel(reason) {
+  if (reason === 'unscheduled_period') return 'คาบไม่อยู่ในตารางสอน';
+  if (reason === 'invalid_period') return 'หมายเลขคาบไม่ถูกต้อง';
+  return 'วันที่อยู่นอกปฏิทิน';
+}
+
+function renderReportAuditPanel(d) {
+  var panel = document.getElementById('reportAuditPanel');
+  if (!panel) return;
+  var warnings = [];
+  if (d && d.attendance_terms) {
+    ['1', '2'].forEach(function(sem) {
+      var term = d.attendance_terms[sem];
+      if (!term || !term.configured) warnings.push('ยังไม่ได้กำหนดปฏิทินภาคเรียนที่ ' + sem);
+    });
+  }
+  var audit = d && d.attendance_audit;
+  if (audit) {
+    if (audit.outside_calendar_count > 0) warnings.push('พบเวลาเรียนที่วันที่อยู่นอกปฏิทิน ' + audit.outside_calendar_count + ' รายการ');
+    if (audit.unscheduled_period_count > 0) warnings.push('พบเวลาเรียนที่คาบไม่ตรงตารางสอน ' + audit.unscheduled_period_count + ' รายการ');
+    if (audit.invalid_period_count > 0) warnings.push('พบเวลาเรียนที่หมายเลขคาบไม่ถูกต้อง ' + audit.invalid_period_count + ' รายการ');
+    if (audit.duplicate_count > 0) warnings.push('พบรายการเวลาเรียนซ้ำ ' + audit.duplicate_count + ' จุด (ระบบนับเพียงหนึ่งรายการต่อคาบ)');
+  }
+  if (!warnings.length) {
+    panel.style.display = 'none';
+    panel.innerHTML = '';
+    return;
+  }
+  var rowsHtml = '';
+  if (audit) {
+    (audit.unmatched_items || []).forEach(function(item) {
+      rowsHtml += '<tr><td>' + blank(item.full_name) + '</td><td>' + blank(formatReportThaiFullDate(item.date) || item.date) +
+        '</td><td>' + blank(item.period) + '</td><td>' + blank(item.status) +
+        '</td><td>' + blank(reportAuditReasonLabel(item.reason)) + '</td></tr>';
+    });
+    (audit.duplicate_items || []).forEach(function(item) {
+      rowsHtml += '<tr><td>' + blank(item.full_name) + '</td><td>' + blank(formatReportThaiFullDate(item.date) || item.date) +
+        '</td><td>' + blank(item.period) + '</td><td>' + blank((item.statuses || []).join(', ')) +
+        '</td><td>รายการซ้ำ (' + Number(item.count || 0) + ' แถว)</td></tr>';
+    });
+  }
+  panel.innerHTML = '<div class="attendance-audit-panel" role="alert">' +
+    '<strong>ข้อควรตรวจสอบก่อนพิมพ์และรับรอง ป.พ.5:</strong> ' + escHtml(warnings.join(' · ')) +
+    ' <span style="font-size:12px">(ข้อความนี้แสดงเฉพาะหน้าจอ ไม่พิมพ์ลงเอกสาร)</span>' +
+    (rowsHtml ? '<details class="attendance-audit-details"><summary>ดูรายละเอียดรายการที่ควรตรวจสอบ</summary>' +
+      '<div style="overflow-x:auto"><table><thead><tr><th>นักเรียน</th><th>วันที่</th><th>คาบ</th><th>สถานะ</th><th>สาเหตุ</th></tr></thead><tbody>' +
+      rowsHtml + '</tbody></table></div></details>' : '') +
+  '</div>';
+  panel.style.display = 'block';
+}
+
 function renderReport(d) {
   document.getElementById('loadingMsg').style.display = 'none';
 
@@ -144,6 +196,7 @@ function renderReport(d) {
   document.getElementById('pageHeading').textContent =
     'ป.พ.5 — ' + classLabel + ' — ' + (subj.subject_name || '');
 
+  renderReportAuditPanel(d);
   document.getElementById('reportBook').innerHTML = buildReportBookHtml(d);
   document.getElementById('reportContent').style.display = 'block';
   document.getElementById('exportPdfBtn').style.display = 'inline-block';
@@ -547,16 +600,47 @@ function pageReferenceAttendanceTerm(d, n) {
 }
 
 function pageAttendanceAnnualSummary(d, n) {
+  var terms = d.attendance_terms || {};
+  var term1 = terms['1'] || {};
+  var term2 = terms['2'] || {};
+  var missingTerms = [];
+  if (d.attendance_terms) {
+    if (!term1.configured) missingTerms.push('ภาคเรียนที่ 1');
+    if (!term2.configured) missingTerms.push('ภาคเรียนที่ 2');
+  }
+  var missingNotice = missingTerms.length
+    ? '<div class="readonly-notice" style="margin-bottom:2mm">หมายเหตุ: ปฏิทินยังไม่ครบ (' + escHtml(missingTerms.join(' และ ')) + ') — กรุณาตรวจสอบก่อนสรุปยอด</div>'
+    : '';
+  var t1Sched = Number(term1.scheduled_sessions !== undefined ? term1.scheduled_sessions : ((term1.sessions || []).length));
+  var t2Sched = Number(term2.scheduled_sessions !== undefined ? term2.scheduled_sessions : ((term2.sessions || []).length));
+  var totalSched = t1Sched + t2Sched;
+  var schedMeta = '<div class="annual-attendance-meta">เวลาเรียนตามตาราง: ภาคเรียนที่ 1 จำนวน ' + num(t1Sched) +
+    ' คาบ · ภาคเรียนที่ 2 จำนวน ' + num(t2Sched) + ' คาบ · รวมทั้งปี ' + num(totalSched) +
+    ' คาบ (ช่องที่ยังไม่เช็คแยกจากสถานะขาด)</div>';
   var rows = (d.attendance_annual_summary || []).map(function(s, i) {
     var one = s.term1 || {}, two = s.term2 || {};
+    var sched = s.scheduled !== undefined ? Number(s.scheduled) : totalSched;
+    var unchecked = s.unchecked !== undefined && s.unchecked !== ''
+      ? s.unchecked
+      : Math.max(0, sched - Number(s.total || 0));
+    var pctDisplay = s.attendance_pct !== undefined && s.attendance_pct !== ''
+      ? Number(s.attendance_pct).toFixed(2)
+      : (Number(s.total || 0) > 0 ? percentOf(s.present || 0, sched || Number(s.total)) : '-');
     return '<tr><td>' + blank(s.seq_no || i + 1) + '</td><td>' + blank(s.student_code) + '</td><td class="left">' + blank(studentName(s)) + '</td>' +
-      '<td>' + num(one.present) + '</td><td>' + num(one.leave) + '</td><td>' + num(one.absent) + '</td><td>' + num(one.total) + '</td>' +
-      '<td>' + num(two.present) + '</td><td>' + num(two.leave) + '</td><td>' + num(two.absent) + '</td><td>' + num(two.total) + '</td>' +
-      '<td>' + num(s.present) + '</td><td>' + num(s.leave) + '</td><td>' + num(s.absent) + '</td><td>' + num(s.total) + '</td></tr>';
+      '<td>' + num(one.present) + '</td><td>' + num(one.leave) + '</td><td>' + num(one.absent) + '</td>' +
+      '<td>' + num(two.present) + '</td><td>' + num(two.leave) + '</td><td>' + num(two.absent) + '</td>' +
+      '<td>' + num(s.present) + '</td><td>' + num(s.leave) + '</td><td>' + num(s.absent) + '</td>' +
+      '<td>' + num(unchecked) + '</td><td>' + escHtml(pctDisplay) + '</td></tr>';
   }).join('');
   var body = (d.curriculum_data ? curriculumPageHeading(d, 'สรุปเวลาเรียนตลอดปี', true) : standardReportSectionHeading(d, 'สรุปเวลาเรียนตลอดปี')) +
-    '<table class="report-table form-grid-table"><thead><tr><th rowspan="2">ที่</th><th rowspan="2">เลขประจำตัว</th><th rowspan="2">ชื่อ - สกุล</th><th colspan="4">ภาคเรียนที่ 1</th><th colspan="4">ภาคเรียนที่ 2</th><th colspan="4">รวมทั้งปี</th></tr>' +
-    '<tr><th>มา</th><th>ลา</th><th>ขาด</th><th>รวม</th><th>มา</th><th>ลา</th><th>ขาด</th><th>รวม</th><th>มา</th><th>ลา</th><th>ขาด</th><th>รวม</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    missingNotice + schedMeta +
+    '<table class="report-table form-grid-table annual-attendance-table"><thead>' +
+    '<tr><th rowspan="2" style="width:7.5mm">ที่</th><th rowspan="2" style="width:19mm">เลขประจำตัว</th><th rowspan="2" style="width:46mm">ชื่อ - สกุล</th>' +
+    '<th colspan="3">ภาคเรียนที่ 1</th><th colspan="3">ภาคเรียนที่ 2</th><th colspan="5">รวมทั้งปี</th></tr>' +
+    '<tr><th style="width:8.5mm">มา</th><th style="width:8.5mm">ลา</th><th style="width:8.5mm">ขาด</th>' +
+    '<th style="width:8.5mm">มา</th><th style="width:8.5mm">ลา</th><th style="width:8.5mm">ขาด</th>' +
+    '<th style="width:9mm">มา</th><th style="width:9mm">ลา</th><th style="width:9mm">ขาด</th>' +
+    '<th style="width:17mm">ยังไม่เช็ค</th><th style="width:18mm">ร้อยละที่มา</th></tr></thead><tbody>' + rows + '</tbody></table>';
   return referenceShell(n, body, 'landscape-table');
 }
 
@@ -579,7 +663,9 @@ function pageReferenceAttendanceChunk(d, n, dates, startIndex, isFinalPage) {
   var termLabel = d._attendance_semester ? ' — ภาคเรียนที่ ' + d._attendance_semester : '';
   var heading = d.curriculum_data
     ? curriculumPageHeading(d, 'บันทึกเวลาเรียน' + termLabel, true)
-    : startIndex === 0 ? standardReportSectionHeading(d, 'บันทึกการมาเรียน' + termLabel) : '';
+    : startIndex === 0
+      ? standardReportSectionHeading(d, 'บันทึกการมาเรียน' + termLabel)
+      : (d._attendance_semester ? '<div class="form-subtitle">บันทึกการมาเรียน — ภาคเรียนที่ ' + d._attendance_semester + ' (ต่อ)</div>' : '');
   var sessionColumnCount = Math.max(1, dates.length);
   var emptySessionHeader = dates.length ? '' : '<th></th>';
   var summaryGroupHeader = isFinalPage ? '<th colspan="3" class="attendance-summary-group">สรุปรวม</th>' : '';
@@ -590,7 +676,9 @@ function pageReferenceAttendanceChunk(d, n, dates, startIndex, isFinalPage) {
     : '';
   var tableClass = 'report-table form-grid-table attendance-table' + (isFinalPage ? ' attendance-table-with-summary' : '');
   var missingNotice = d._attendance_semester && !d._attendance_configured
-    ? '<div class="readonly-notice">ยังไม่ได้กำหนดปฏิทินภาคเรียนที่ ' + d._attendance_semester + '</div>' : '';
+    ? '<div class="readonly-notice">ยังไม่ได้กำหนดปฏิทินภาคเรียนที่ ' + d._attendance_semester + '</div>'
+    : (d._attendance_semester && d._attendance_configured && !dates.length
+      ? '<div class="readonly-notice">ยังไม่ได้ตั้งค่าตารางเรียนสำหรับภาคเรียนที่ ' + d._attendance_semester + '</div>' : '');
   var body = heading + missingNotice + '<table class="' + tableClass + '"><thead><tr><th rowspan="4" style="width:8mm">เลขที่</th><th rowspan="4" style="width:23mm">เลขประจำตัว</th><th rowspan="4" class="student-name-head" style="width:54mm">ชื่อ - สกุล</th><th colspan="' + sessionColumnCount + '">สัปดาห์ที่ ' + weekLabel + '</th>' + summaryGroupHeader + '</tr><tr>' + (dates.length ? attendanceMonthHeaders(dates) : emptySessionHeader) + summaryColumnHeaders + '</tr><tr>' + (dates.length ? attendanceDayHeaders(dates) : emptySessionHeader) + '</tr><tr>' + (dates.length ? attendancePeriodHeaders(dates) : emptySessionHeader) + '</tr></thead><tbody>' + rows + '</tbody></table>' + attendanceHolidayNote(d);
   return referenceShell(n, body, 'landscape-table');
 }

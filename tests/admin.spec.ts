@@ -118,25 +118,58 @@ test.describe('US-004: School info, classes, and subjects', () => {
     await expect(page.locator('#schoolName')).toHaveValue('test_school_name', { timeout: 15_000 });
   });
 
-  test('US-004: semester opening date persists as the exact selected date', async ({ page }) => {
+  test('US-004: academic term calendars persist cross-year term 2 end dates without overwriting', async ({ page }) => {
     const url = process.env.WEB_APP_URL!;
     await page.goto(`${url}?page=admin_school`);
-    await expect(page.locator('#pageHeading')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#academicTermsCard')).toBeVisible({ timeout: 20_000 });
 
-    await page.evaluate(() => {
-      const input = document.getElementById('semesterStartDate');
-      if (!input || typeof (window as any).setThaiDatePickerValue !== 'function') {
-        throw new Error('Thai date picker is not initialized');
+    const school = await page.evaluate(() => new Promise<any>((resolve, reject) => {
+      (globalThis as any).google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).getSchoolInfo();
+    }));
+    const year = String(school.academic_year || '2569');
+    const ceYear = Number(year) > 2500 ? Number(year) - 543 : Number(year);
+    const original = await page.evaluate((academicYear) => new Promise<any>((resolve, reject) => {
+      const app = globalThis as any;
+      app.google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)
+        .getAcademicTermsSettings(app.TOKEN, academicYear);
+    }), year);
+
+    const term1Start = `${ceYear}-05-18`;
+    const term1End = `${ceYear}-10-09`;
+    const term2Start = `${ceYear}-11-02`;
+    const term2End = `${ceYear + 1}-03-31`;
+    const expectedThaiEnd = `31 มีนาคม ${ceYear + 1 + 543}`;
+
+    try {
+      await page.evaluate(({ t1s, t1e, t2s, t2e }) => {
+        const win = window as any;
+        win.setThaiDatePickerValue(document.getElementById('termStart1'), t1s);
+        win.setThaiDatePickerValue(document.getElementById('termEnd1'), t1e);
+        win.setThaiDatePickerValue(document.getElementById('termStart2'), t2s);
+        win.setThaiDatePickerValue(document.getElementById('termEnd2'), t2e);
+      }, { t1s: term1Start, t1e: term1End, t2s: term2Start, t2e: term2End });
+      await page.click('#saveTermsBtn');
+
+      const impactModal = page.locator('#termImpactModal');
+      if (await impactModal.evaluate(el => el.classList.contains('open')).catch(() => false)) {
+        await page.click('#confirmSaveTermsBtn');
       }
-      (window as any).setThaiDatePickerValue(input, '2026-05-16');
-    });
-    await page.fill('#requiredAttendanceDays', '200');
-    await page.click('#saveSchoolBtn');
-    await expect(page.locator('#toast')).toContainText('บันทึกข้อมูลโรงเรียนสำเร็จ', { timeout: 15_000 });
+      await expect(page.locator('#toast')).toContainText('บันทึกปฏิทินภาคเรียนสำเร็จ', { timeout: 15_000 });
 
-    await page.goto(`${url}?page=admin_school`);
-    await expect(page.locator('#semesterStartDate')).toHaveValue('2026-05-16', { timeout: 15_000 });
-    await expect(page.locator('[data-thai-date-display]')).toHaveValue('16 พฤษภาคม 2569');
+      await page.goto(`${url}?page=admin_school`);
+      await expect(page.locator('#termEnd2')).toHaveValue(term2End, { timeout: 15_000 });
+      const displayVal = await page.locator('#termEnd2').evaluate(el => {
+        const picker = el.closest('[data-thai-date-picker]');
+        return picker?.querySelector<HTMLInputElement>('[data-thai-date-display]')?.value || '';
+      });
+      expect(displayVal).toBe(expectedThaiEnd);
+    } finally {
+      await page.evaluate(({ academicYear, originalTerms }) => new Promise<void>((resolve, reject) => {
+        const app = globalThis as any;
+        app.google.script.run.withSuccessHandler(() => resolve()).withFailureHandler(reject)
+          .serverSaveAcademicTerms(app.TOKEN, academicYear, originalTerms);
+      }), { academicYear: year, originalTerms: original.terms });
+    }
   });
 
   test('US-004: create class test_class_p1_1 and assert it appears in list', async ({ page }) => {

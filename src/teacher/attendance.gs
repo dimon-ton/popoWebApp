@@ -24,8 +24,10 @@ function resolveAttendanceTerm_(semester, academicYear, classLevel) {
     })[0] || null;
   } catch (e) {}
   if (configured) {
-    var start = parseISODate(configured.start_date);
-    var end = parseISODate(configured.end_date);
+    var startRaw = typeof normalizeSchoolDateValue === 'function' ? normalizeSchoolDateValue(configured.start_date) : configured.start_date;
+    var endRaw = typeof normalizeSchoolDateValue === 'function' ? normalizeSchoolDateValue(configured.end_date) : configured.end_date;
+    var start = parseISODate(startRaw);
+    var end = parseISODate(endRaw);
     if (start && end && end.getTime() >= start.getTime()) {
       var cap = String(configured.required_attendance_days || '').trim();
       return {
@@ -63,6 +65,134 @@ function attendanceWeeksForTerm_(term, holidaySet) {
 function subjectAttendanceWeeksForTerm_(term, holidaySet, schedule) {
   if (!term || !term.configured || !term.start_date) return [];
   return buildSubjectAttendanceSessions(term.start_date, term.required_days, holidaySet, schedule, term.end_date);
+}
+
+function normalizeAttendanceStatusForAudit_(value) {
+  if (typeof reportNormalizeAttendanceStatus === 'function') return reportNormalizeAttendanceStatus(value);
+  var status = String(value || '').trim();
+  if (status === '✓' || status === '✔' || status === 'มา' || status === 'มาเรียน') return '/';
+  if (status === 'ลา') return 'ล';
+  if (status === 'ขาด') return 'ข';
+  return status;
+}
+
+// Read-only inspector for historical attendance rows that do not match the
+// active calendar/schedule or appear duplicated for the same student/date/period.
+// Never mutates or deletes any database row.
+function inspectSubjectAttendanceAnomalies_(allAttendance, subjectId, studentMap, matchedSessionSet, termRanges, academicYear) {
+  var ranges = (termRanges || []).filter(function(r) { return r && r.start_date && r.end_date; });
+  var yearText = String(academicYear || '').trim();
+  var hasYearWindow = /^\d{4}$/.test(yearText);
+  var ceYear = hasYearWindow ? (Number(yearText) > 2500 ? Number(yearText) - 543 : Number(yearText)) : 0;
+  var windowStart = hasYearWindow ? ceYear + '-04-01' : '';
+  var windowEnd = hasYearWindow ? (ceYear + 1) + '-04-30' : '';
+
+  function inConfiguredRange(dateStr) {
+    return ranges.some(function(r) { return dateStr >= r.start_date && dateStr <= r.end_date; });
+  }
+  function inScope(dateStr) {
+    if (!dateStr) return false;
+    if (inConfiguredRange(dateStr)) return true;
+    if (!hasYearWindow) return true;
+    return dateStr >= windowStart && dateStr <= windowEnd;
+  }
+
+  var occurrencesByKey = {};
+  var unmatchedAll = [];
+  var outsideCalendarCount = 0;
+  var unscheduledPeriodCount = 0;
+  var invalidPeriodCount = 0;
+
+  (allAttendance || []).forEach(function(row) {
+    if (String(row.subject_id) !== String(subjectId)) return;
+    var sid = String(row.student_id || '');
+    var student = studentMap && studentMap[sid];
+    if (!student) return;
+    var status = normalizeAttendanceStatusForAudit_(row.status);
+    if (ATTENDANCE_STATUSES.indexOf(status) === -1) return;
+    var dateStr = normalizeISODate(row.date);
+    if (!dateStr) {
+      var parsed = new Date(row.date);
+      dateStr = parsed && !isNaN(parsed.getTime()) ? formatDateISO(parsed) : '';
+    }
+    var period = Number(row.period);
+    var validPeriod = Number.isSafeInteger(period) && period >= 1;
+    var sessionKey = dateStr + '|' + period;
+    var matched = validPeriod && matchedSessionSet && !!matchedSessionSet[sessionKey];
+
+    if (!matched && !inScope(dateStr)) return;
+
+    var occKey = sid + '|' + dateStr + '|' + (validPeriod ? period : String(row.period || ''));
+    if (!occurrencesByKey[occKey]) {
+      occurrencesByKey[occKey] = {
+        student_id: sid,
+        full_name: student.full_name || sid,
+        seq_no: student.seq_no,
+        date: dateStr,
+        period: validPeriod ? period : row.period,
+        statuses: []
+      };
+    }
+    occurrencesByKey[occKey].statuses.push(status);
+
+    if (!matched) {
+      var reason = !validPeriod ? 'invalid_period'
+        : inConfiguredRange(dateStr) ? 'unscheduled_period'
+        : 'outside_calendar';
+      if (reason === 'invalid_period') invalidPeriodCount++;
+      else if (reason === 'unscheduled_period') unscheduledPeriodCount++;
+      else outsideCalendarCount++;
+      unmatchedAll.push({
+        student_id: sid,
+        full_name: student.full_name || sid,
+        seq_no: student.seq_no,
+        date: dateStr,
+        period: validPeriod ? period : String(row.period || ''),
+        status: status,
+        reason: reason
+      });
+    }
+  });
+
+  var duplicateAll = [];
+  var duplicateExtraRows = 0;
+  Object.keys(occurrencesByKey).forEach(function(key) {
+    var entry = occurrencesByKey[key];
+    if (entry.statuses.length > 1) {
+      duplicateExtraRows += entry.statuses.length - 1;
+      duplicateAll.push({
+        student_id: entry.student_id,
+        full_name: entry.full_name,
+        seq_no: entry.seq_no,
+        date: entry.date,
+        period: entry.period,
+        statuses: entry.statuses,
+        count: entry.statuses.length
+      });
+    }
+  });
+
+  unmatchedAll.sort(function(a, b) {
+    return String(a.date || '').localeCompare(String(b.date || '')) ||
+      (Number(a.seq_no) - Number(b.seq_no)) ||
+      (Number(a.period) - Number(b.period));
+  });
+  duplicateAll.sort(function(a, b) {
+    return String(a.date || '').localeCompare(String(b.date || '')) ||
+      (Number(a.seq_no) - Number(b.seq_no)) ||
+      (Number(a.period) - Number(b.period));
+  });
+
+  return {
+    unmatched_count: unmatchedAll.length,
+    outside_calendar_count: outsideCalendarCount,
+    unscheduled_period_count: unscheduledPeriodCount,
+    invalid_period_count: invalidPeriodCount,
+    duplicate_count: duplicateAll.length,
+    duplicate_extra_rows: duplicateExtraRows,
+    unmatched_items: unmatchedAll.slice(0, 50),
+    duplicate_items: duplicateAll.slice(0, 50)
+  };
 }
 
 // Returns attendance data for a given class/subject/week.
@@ -106,11 +236,19 @@ function getAttendanceData(token, class_id, subject_id, week, semester, academic
     weekSessions.forEach(function(item) { yearSessionSet[item.date + '|' + item.period] = true; });
   });
   var classStudentSet = {};
-  students.forEach(function(student) { classStudentSet[String(student.student_id)] = true; });
+  var studentMap = {};
+  students.forEach(function(student) {
+    var sid = String(student.student_id);
+    classStudentSet[sid] = true;
+    studentMap[sid] = { seq_no: student.seq_no, full_name: student.full_name || sid };
+  });
 
   // Build period-aware weekly lookup and full-year totals in one pass.
+  // Deduplicate exact student/date/period duplicates in totals while surfacing
+  // them in attendance_audit so no row is double-counted or silently deleted.
   var attMap = {};
   var yearlyMap = {};
+  var seenYearlyKeys = {};
   allAttendance.forEach(function(row) {
     if (String(row.subject_id) !== String(subject_id) || !Number.isSafeInteger(Number(row.period)) || Number(row.period) < 1) return;
     var sid = String(row.student_id);
@@ -120,15 +258,54 @@ function getAttendanceData(token, class_id, subject_id, week, semester, academic
     if (!yearSessionSet[sessionKey]) return;
     var s = String(row.status);
     if (ATTENDANCE_STATUSES.indexOf(s) === -1) return;
-    if (!yearlyMap[sid]) yearlyMap[sid] = { present: 0, leave: 0, absent: 0 };
-    if (s === '/') yearlyMap[sid].present++;
-    else if (s === 'ล') yearlyMap[sid].leave++;
-    else if (s === 'ข') yearlyMap[sid].absent++;
+    var dedupeKey = sid + '|' + sessionKey;
+    if (!seenYearlyKeys[dedupeKey]) {
+      seenYearlyKeys[dedupeKey] = true;
+      if (!yearlyMap[sid]) yearlyMap[sid] = { present: 0, leave: 0, absent: 0 };
+      if (s === '/') yearlyMap[sid].present++;
+      else if (s === 'ล') yearlyMap[sid].leave++;
+      else if (s === 'ข') yearlyMap[sid].absent++;
+    }
     if (sessionSet[sessionKey]) {
       if (!attMap[sid]) attMap[sid] = {};
-      attMap[sid][sessionKey] = s;
+      if (attMap[sid][sessionKey] === undefined) attMap[sid][sessionKey] = s;
     }
   });
+
+  // Include both primary terms when inspecting anomalies so valid Term 2
+  // records are not flagged as unmatched while viewing Term 1 (and vice versa).
+  var auditSessionSet = {};
+  Object.keys(yearSessionSet).forEach(function(key) { auditSessionSet[key] = true; });
+  var auditTermRanges = [];
+  if (term.configured && term.start_date && term.end_date) {
+    auditTermRanges.push({
+      semester: term.semester,
+      start_date: formatDateISO(term.start_date),
+      end_date: formatDateISO(term.end_date)
+    });
+  }
+  if (isPrimaryAttendanceLevel_(cls.level)) {
+    try {
+      var otherSemester = term.semester === '1' ? '2' : '1';
+      var otherTerm = resolveAttendanceTerm_(otherSemester, term.academic_year, cls.level);
+      if (otherTerm && otherTerm.configured && otherTerm.start_date) {
+        if (otherTerm.end_date) {
+          auditTermRanges.push({
+            semester: otherTerm.semester,
+            start_date: formatDateISO(otherTerm.start_date),
+            end_date: formatDateISO(otherTerm.end_date)
+          });
+        }
+        var otherSchedule = subjectScheduleRows_(class_id, subject_id, otherTerm);
+        subjectAttendanceWeeksForTerm_(otherTerm, holidaySet, otherSchedule).forEach(function(weekSessions) {
+          weekSessions.forEach(function(item) { auditSessionSet[item.date + '|' + item.period] = true; });
+        });
+      }
+    } catch (e) {}
+  }
+  var attendance_audit = inspectSubjectAttendanceAnomalies_(
+    allAttendance, subject_id, studentMap, auditSessionSet, auditTermRanges, term.academic_year
+  );
 
   return {
     students: students,
@@ -140,6 +317,7 @@ function getAttendanceData(token, class_id, subject_id, week, semester, academic
     schedule_entries: normalizeScheduleEntries_(schedule),
     attendance: attMap,
     yearly: yearlyMap,
+    attendance_audit: attendance_audit,
     subject_info: subj,
     class_info: withClassLabel(cls),
     can_edit: can_edit && term.configured,
@@ -290,7 +468,9 @@ function serverSaveAttendance(token, class_id, subject_id, cells, semester, acad
     flushModifiedRun();
 
     if (appendedRows.length) {
-      sheet.getRange(sheet.getLastRow() + 1, 1, appendedRows.length, headers.length).setValues(appendedRows);
+      var appendStart = sheet.getLastRow() + 1;
+      sheet.getRange(appendStart, dateCol + 1, appendedRows.length, 1).setNumberFormat('@');
+      sheet.getRange(appendStart, 1, appendedRows.length, headers.length).setValues(appendedRows);
     }
   } finally {
     lock.releaseLock();

@@ -92,11 +92,22 @@
 
   <div class="card" id="academicTermsCard">
     <h3>ปฏิทินภาคเรียน</h3>
-    <p style="color:var(--text-muted)">กำหนดช่วงวันของแต่ละภาคเรียนแยกกัน จำนวนวันเรียนเป็นเพดานเสริม (เว้นว่างเพื่อใช้ทุกวันทำการในช่วงวันที่)</p>
+    <p style="color:var(--text-muted)">กำหนดช่วงวันของแต่ละภาคเรียนแยกกัน จำนวนวันเรียนสูงสุดเป็นเพดานเสริม (เว้นว่างเพื่อใช้ทุกวันทำการในช่วงวันที่)</p>
     <div id="academicTermsRows"></div>
     <button class="btn-primary" id="saveTermsBtn" onclick="saveAcademicTerms()">บันทึกปฏิทินภาคเรียน</button>
   </div>
 
+</div>
+
+<div class="modal-overlay" id="termImpactModal" role="presentation">
+  <div class="modal source-modal" role="dialog" aria-modal="true" aria-labelledby="termImpactModalTitle">
+    <h3 id="termImpactModalTitle">ยืนยันการบันทึกปฏิทินภาคเรียน</h3>
+    <div id="termImpactSummary"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" onclick="closeTermImpactModal()">ยกเลิก</button>
+      <button type="button" class="btn-primary" id="confirmSaveTermsBtn" onclick="confirmSaveAcademicTerms()">ยืนยันบันทึกปฏิทิน</button>
+    </div>
+  </div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -109,47 +120,112 @@ function academicTermRow(term) {
     '<div class="form-group"><label>ภาคเรียนที่ ' + term + ' — วันเริ่มต้น</label><div class="thai-date-picker" data-thai-date-picker><input type="hidden" id="termStart' + term + '" data-thai-date-value><input type="text" class="thai-date-display" data-thai-date-display placeholder="เลือกวันที่" readonly></div></div>' +
     '<div class="form-group"><label>วันสิ้นสุด</label><div class="thai-date-picker" data-thai-date-picker><input type="hidden" id="termEnd' + term + '" data-thai-date-value><input type="text" class="thai-date-display" data-thai-date-display placeholder="เลือกวันที่" readonly></div></div>' +
     '<div class="form-group"><label>จำนวนวันเรียนสูงสุด (ไม่บังคับ)</label><input type="number" id="termDays' + term + '" min="1" max="130" placeholder="เช่น 100"></div>' +
+    '<div class="term-calc-days" id="termCalcDays' + term + '" style="grid-column:1/-1;font-size:13px;color:var(--text-muted);margin-top:-4px"></div>' +
     '</div>';
 }
 
 document.getElementById('academicTermsRows').innerHTML = academicTermRow('1') + academicTermRow('2');
+if (typeof initThaiDatePickers === 'function') initThaiDatePickers(document.getElementById('academicTermsCard'));
 var suggestedEndRequest = { '1': 0, '2': 0 };
 var suggestedDaysRequest = { '1': 0, '2': 0 };
+var termHydrating = false;
+var pendingAcademicTermsSave = null;
+
+function escTermHtml(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function formatTermThaiDate(iso) {
+  if (!iso) return '';
+  if (typeof formatThaiDateValue === 'function') return formatThaiDateValue(iso) || iso;
+  return iso;
+}
+
+function setTermPickerSilently(input, value) {
+  if (!input) return;
+  termHydrating = true;
+  try {
+    if (typeof setThaiDatePickerValue === 'function') setThaiDatePickerValue(input, value || '');
+    else input.value = value || '';
+  } finally {
+    termHydrating = false;
+  }
+}
+
+function updateTermCalculatedDays(term) {
+  var start = document.getElementById('termStart' + term).value;
+  var end = document.getElementById('termEnd' + term).value;
+  var readout = document.getElementById('termCalcDays' + term);
+  if (!readout) return;
+  if (!start || !end) {
+    readout.textContent = '';
+    readout.style.color = 'var(--text-muted)';
+    return;
+  }
+  if (end < start) {
+    readout.textContent = 'วันสิ้นสุดต้องไม่ก่อนวันเริ่มต้น';
+    readout.style.color = '#b91c1c';
+    return;
+  }
+  var request = ++suggestedDaysRequest[term];
+  google.script.run
+    .withSuccessHandler(function(days) {
+      if (request !== suggestedDaysRequest[term]) return;
+      readout.style.color = 'var(--text-muted)';
+      readout.textContent = 'วันเรียนตามปฏิทิน (หักวันหยุดแล้ว): ' + days + ' วัน';
+    })
+    .withFailureHandler(function(err) {
+      if (request !== suggestedDaysRequest[term]) return;
+      readout.style.color = '#b91c1c';
+      readout.textContent = 'คำนวณจำนวนวันเรียนไม่สำเร็จ: ' + err.message;
+    })
+    .getAcademicTermSuggestedAttendanceDays(TOKEN, start, end);
+}
 
 function suggestTermEndDate(term) {
+  if (termHydrating) return;
   var start = document.getElementById('termStart' + term).value;
-  var days = document.getElementById('termDays' + term).value;
-  if (!start || !days) return;
+  var endInput = document.getElementById('termEnd' + term);
+  var daysText = String(document.getElementById('termDays' + term).value || '').trim();
+  if (!start || !daysText || (endInput && endInput.value)) return;
+  var days = Number(daysText);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 130) return;
   var request = ++suggestedEndRequest[term];
   google.script.run
     .withSuccessHandler(function(endDate) {
       if (request !== suggestedEndRequest[term] || !endDate) return;
-      var endInput = document.getElementById('termEnd' + term);
-      if (typeof setThaiDatePickerValue === 'function') setThaiDatePickerValue(endInput, endDate);
-      else endInput.value = endDate;
+      if (endInput.value) return;
+      setTermPickerSilently(endInput, endDate);
+      updateTermCalculatedDays(term);
     })
     .withFailureHandler(function(err) { showToast('คำนวณวันสิ้นสุดไม่สำเร็จ: ' + err.message, 'error'); })
     .getAcademicTermSuggestedEndDate(TOKEN, start, days);
 }
 
-function suggestTermAttendanceDays(term) {
-  var start = document.getElementById('termStart' + term).value;
-  var end = document.getElementById('termEnd' + term).value;
-  if (!start || !end) return;
-  var request = ++suggestedDaysRequest[term];
-  google.script.run
-    .withSuccessHandler(function(days) {
-      if (request !== suggestedDaysRequest[term]) return;
-      document.getElementById('termDays' + term).value = days;
-    })
-    .withFailureHandler(function(err) { showToast('คำนวณจำนวนวันเรียนไม่สำเร็จ: ' + err.message, 'error'); })
-    .getAcademicTermSuggestedAttendanceDays(TOKEN, start, end);
-}
-
 ['1', '2'].forEach(function(term) {
-  document.getElementById('termStart' + term).addEventListener('change', function() { suggestTermEndDate(term); });
-  document.getElementById('termDays' + term).addEventListener('change', function() { suggestTermEndDate(term); });
-  document.getElementById('termEnd' + term).addEventListener('change', function() { suggestTermAttendanceDays(term); });
+  document.getElementById('termStart' + term).addEventListener('change', function() {
+    if (termHydrating) return;
+    var end = document.getElementById('termEnd' + term).value;
+    var days = document.getElementById('termDays' + term).value;
+    if (end) updateTermCalculatedDays(term);
+    else if (days) suggestTermEndDate(term);
+  });
+  document.getElementById('termEnd' + term).addEventListener('change', function() {
+    if (termHydrating) return;
+    updateTermCalculatedDays(term);
+  });
+  document.getElementById('termDays' + term).addEventListener('change', function() {
+    if (termHydrating) return;
+    var end = document.getElementById('termEnd' + term).value;
+    if (!end) suggestTermEndDate(term);
+  });
+});
+
+document.getElementById('academicYear').addEventListener('change', function() {
+  var year = String(this.value || '').trim();
+  if (/^\d{4}$/.test(year)) loadAcademicTerms(year);
 });
 
 function navigate(page) {
@@ -212,21 +288,79 @@ function loadAcademicTerms(year) {
   if (!year) return;
   google.script.run
     .withSuccessHandler(function(result) {
-      (result.terms || []).forEach(function(term) {
-        var startInput = document.getElementById('termStart' + term.semester);
-        var endInput = document.getElementById('termEnd' + term.semester);
-        if (typeof setThaiDatePickerValue === 'function') {
-          setThaiDatePickerValue(startInput, term.start_date || '');
-          setThaiDatePickerValue(endInput, term.end_date || '');
-        } else {
-          startInput.value = term.start_date || '';
-          endInput.value = term.end_date || '';
-        }
-        document.getElementById('termDays' + term.semester).value = term.required_attendance_days || '';
+      var termsBySemester = {};
+      ((result && result.terms) || []).forEach(function(term) {
+        termsBySemester[String(term.semester)] = term;
+      });
+      ['1', '2'].forEach(function(semester) {
+        var term = termsBySemester[semester] || { start_date: '', end_date: '', required_attendance_days: '' };
+        var startInput = document.getElementById('termStart' + semester);
+        var endInput = document.getElementById('termEnd' + semester);
+        setTermPickerSilently(startInput, term.start_date || '');
+        setTermPickerSilently(endInput, term.end_date || '');
+        document.getElementById('termDays' + semester).value = term.required_attendance_days || '';
+        updateTermCalculatedDays(semester);
       });
     })
     .withFailureHandler(function(err) { showToast('โหลดปฏิทินภาคเรียนไม่สำเร็จ: ' + err.message, 'error'); })
     .getAcademicTermsSettings(TOKEN, year);
+}
+
+function renderTermImpactModal(impact) {
+  var subjects = (impact && impact.affected_subjects) || [];
+  var rangeText = '';
+  if (impact.min_date) {
+    rangeText = impact.max_date && impact.max_date !== impact.min_date
+      ? formatTermThaiDate(impact.min_date) + ' – ' + formatTermThaiDate(impact.max_date)
+      : formatTermThaiDate(impact.min_date);
+  }
+  var listHtml = subjects.length
+    ? '<ul style="margin:8px 0 0 18px;padding:0;font-size:13px">' + subjects.map(function(item) {
+      return '<li>' + escTermHtml(item.subject_name || item.subject_id) +
+        (item.class_label ? ' (' + escTermHtml(item.class_label) + ')' : '') +
+        ': ' + Number(item.count || 0) + ' รายการ</li>';
+    }).join('') + '</ul>'
+    : '';
+  document.getElementById('termImpactSummary').innerHTML =
+    '<div class="copy-warning" role="alert" style="margin:10px 0">' +
+      'พบข้อมูลการเข้าเรียนระดับประถมศึกษาที่จะอยู่นอกช่วงปฏิทินใหม่จำนวน <strong>' + Number(impact.out_of_range_count || 0) + '</strong> รายการ' +
+      (impact.affected_subject_count ? ' ใน <strong>' + Number(impact.affected_subject_count) + '</strong> รายวิชา' : '') +
+      (rangeText ? '<br>ช่วงวันที่ที่กระทบ: ' + escTermHtml(rangeText) : '') +
+      listHtml +
+    '</div>' +
+    '<p style="font-size:13px;color:var(--text-muted)">หมายเหตุ: ข้อมูลเดิมในฐานข้อมูลจะ<strong>ไม่ถูกลบ</strong> แต่จะไม่แสดงในยอดเช็คชื่อปกติจนกว่าช่วงวันที่และตารางสอนจะครอบคลุมรายการเหล่านั้น</p>';
+  document.getElementById('termImpactModal').classList.add('open');
+}
+
+function closeTermImpactModal() {
+  pendingAcademicTermsSave = null;
+  document.getElementById('termImpactModal').classList.remove('open');
+}
+
+function commitSaveAcademicTerms(year, terms) {
+  var button = document.getElementById('saveTermsBtn');
+  var confirmBtn = document.getElementById('confirmSaveTermsBtn');
+  button.disabled = true;
+  if (confirmBtn) confirmBtn.disabled = true;
+  google.script.run
+    .withSuccessHandler(function() {
+      button.disabled = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+      closeTermImpactModal();
+      showToast('บันทึกปฏิทินภาคเรียนสำเร็จ', 'success');
+      loadAcademicTerms(year);
+    })
+    .withFailureHandler(function(err) {
+      button.disabled = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+      showToast('บันทึกปฏิทินไม่สำเร็จ: ' + err.message, 'error');
+    })
+    .serverSaveAcademicTerms(TOKEN, year, terms);
+}
+
+function confirmSaveAcademicTerms() {
+  if (!pendingAcademicTermsSave) return;
+  commitSaveAcademicTerms(pendingAcademicTermsSave.year, pendingAcademicTermsSave.terms);
 }
 
 function saveAcademicTerms() {
@@ -242,10 +376,28 @@ function saveAcademicTerms() {
   var button = document.getElementById('saveTermsBtn');
   button.disabled = true;
   google.script.run
-    .withSuccessHandler(function() { button.disabled = false; showToast('บันทึกปฏิทินภาคเรียนสำเร็จ', 'success'); loadAcademicTerms(year); })
-    .withFailureHandler(function(err) { button.disabled = false; showToast('บันทึกปฏิทินไม่สำเร็จ: ' + err.message, 'error'); })
-    .serverSaveAcademicTerms(TOKEN, year, terms);
+    .withSuccessHandler(function(impact) {
+      if (impact && Number(impact.out_of_range_count) > 0) {
+        button.disabled = false;
+        pendingAcademicTermsSave = { year: year, terms: terms };
+        renderTermImpactModal(impact);
+        return;
+      }
+      commitSaveAcademicTerms(year, terms);
+    })
+    .withFailureHandler(function(err) {
+      button.disabled = false;
+      showToast('ตรวจสอบผลกระทบปฏิทินไม่สำเร็จ: ' + err.message, 'error');
+    })
+    .previewAcademicTermsImpact(TOKEN, year, terms);
 }
+
+document.getElementById('termImpactModal').addEventListener('click', function(event) {
+  if (event.target === this) closeTermImpactModal();
+});
+document.addEventListener('keydown', function(event) {
+  if (event.key === 'Escape' && document.getElementById('termImpactModal').classList.contains('open')) closeTermImpactModal();
+});
 
 function saveSchoolInfo() {
   var btn = document.getElementById('saveSchoolBtn');

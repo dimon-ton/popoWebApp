@@ -231,3 +231,18 @@ test('change-password page and shared navigation expose the required voluntary a
   assert.match(page, /if \(!\(data\.session && data\.session\.must_change_pwd\)\)/);
   assert.doesNotMatch(page, /อย่างน้อย 4|length < 4/);
 });
+
+test('login page renders a single password toggle and suppresses Edge native reveal icon', () => {
+  const login = fs.readFileSync(path.join(root, 'src', 'auth', 'login.html'), 'utf8');
+  const styles = fs.readFileSync(path.join(root, 'src', '_styles.html'), 'utf8');
+
+  assert.equal((login.match(/class="password-toggle"/g) || []).length, 1);
+  assert.match(login, /<div class="password-wrap">[\s\S]*?<input type="password" id="password"[\s\S]*?id="passwordToggle"[\s\S]*?<\/div>/);
+
+  assert.match(styles, /\.page-login \.password-wrap input::-ms-reveal\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(styles, /\.page-login \.password-wrap input::-ms-clear\s*\{\s*display:\s*none;\s*\}/);
+  assert.doesNotMatch(styles, /input\[type="password"\]::-ms-(?:reveal|clear)/);
+  assert.doesNotMatch(styles, /::-ms-reveal\s*,\s*[^\n{]*::-ms-clear|::-ms-clear\s*,\s*[^\n{]*::-ms-reveal/);
+  assert.match(styles, /\.page-login \.password-toggle\s*\{[^}]*box-shadow:\s*none;/);
+  assert.match(styles, /forEachMatch\('button:not\(\.password-toggle\), \.btn'/);
+});

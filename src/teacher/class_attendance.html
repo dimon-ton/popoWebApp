@@ -29,6 +29,7 @@
       <label for="semesterSelect">ภาคเรียนที่</label>
       <select id="semesterSelect" onchange="changeSemester(this.value)"><option value="1">1</option><option value="2">2</option></select>
       <span id="academicYearLabel"></span>
+      <span id="termDateRange" class="term-date-range" style="display:none"></span>
     </span>
     <button id="prevWeekBtn" onclick="changeWeek(-1)">&#8592; สัปดาห์ก่อน</button>
     <span class="week-label" id="weekLabel">สัปดาห์ที่ —</span>
@@ -47,6 +48,7 @@
 
   <div id="readonlyNotice" class="readonly-notice" style="display:none">คุณมีสิทธิ์อ่านอย่างเดียว — เฉพาะครูผู้สอนหรือผู้ดูแลระบบแก้ไขได้</div>
   <div id="termUnconfiguredNotice" class="readonly-notice" style="display:none"></div>
+  <div id="attendanceAuditNotice" class="attendance-audit-banner" style="display:none"></div>
 
   <div class="card">
     <div id="scheduleEmpty" style="display:none;text-align:center;padding:32px 12px">
@@ -83,7 +85,7 @@
     <h3 id="scheduleModalTitle">ตั้งค่าคาบเรียน</h3>
     <p>เลือกวันและคาบเรียนของวิชานี้ สามารถเลือกหลายคาบในวันเดียวกันได้</p>
     <div id="scheduleEditorGrid"></div>
-    <div id="scheduleWarning" class="copy-warning" style="display:none" role="alert">วิชานี้มีข้อมูลการเข้าเรียนอยู่แล้ว เมื่อยืนยัน ระบบจะลบเฉพาะข้อมูลเช็คชื่อของวันและคาบที่เอาติ๊กออก ส่วนข้อมูลของคาบอื่นจะยังคงอยู่</div>
+    <div id="scheduleWarning" class="copy-warning" style="display:none" role="alert">วิชานี้มีข้อมูลการเข้าเรียนอยู่แล้ว ระบบจะเก็บรักษาข้อมูลเดิมของวันและคาบที่เอาติ๊กออกไว้ในฐานข้อมูล แต่จะไม่นำมานับในตารางใหม่จนกว่าจะกลับมาเปิดคาบนั้น</div>
     <div class="modal-actions">
       <button type="button" class="btn-secondary" onclick="closeScheduleEditor()">ยกเลิก</button>
       <button type="button" class="btn-primary" id="saveScheduleBtn" onclick="saveScheduleEditor()">บันทึกตารางเรียน</button>
@@ -346,10 +348,14 @@ function saveScheduleEditor() {
     setScheduleSaveLoading(false);
     closeScheduleEditor();
     pendingChanges = {};
+    var preserved = Number(result && result.attendance_preserved) || 0;
     var deleted = Number(result && result.attendance_deleted) || 0;
-    showToast(deleted
+    var message = deleted
       ? 'บันทึกตารางเรียนสำเร็จ และลบข้อมูลเช็คชื่อที่เกี่ยวข้อง ' + deleted + ' รายการ'
-      : 'บันทึกตารางเรียนสำเร็จ', 'success');
+      : preserved
+        ? 'บันทึกตารางเรียนสำเร็จ (เก็บรักษาข้อมูลเช็คชื่อเดิมที่อยู่นอกตารางใหม่ ' + preserved + ' รายการ)'
+        : 'บันทึกตารางเรียนสำเร็จ';
+    showToast(message, 'success');
     loadAttendance();
   }).withFailureHandler(function(err) {
     setScheduleSaveLoading(false);
@@ -386,6 +392,66 @@ function groupAttendanceSessionsByDate(sessions) {
   return groups;
 }
 
+var THAI_MONTH_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
+function formatShortThaiDate(iso) {
+  var match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  if (!match) return String(iso || '');
+  var month = Number(match[2]);
+  if (month < 1 || month > 12) return String(iso || '');
+  return Number(match[3]) + ' ' + THAI_MONTH_SHORT[month - 1] + ' ' + (Number(match[1]) + 543);
+}
+
+function getSemesterMarkButtonLabel(data) {
+  var source = data || currentData || {};
+  var cls = source.class_info || {};
+  var primary = /^ป\.[1-6]$/.test(String(cls.level || '').replace(/\s+/g, ''));
+  return primary && currentSemester
+    ? '✓ เช็คช่องว่างทั้งภาคเรียนที่ ' + currentSemester + ' ว่ามาเรียน'
+    : '✓ เช็คช่องว่างทั้งภาคเรียนว่ามาเรียน';
+}
+
+function attendanceAuditReasonLabel(reason) {
+  if (reason === 'unscheduled_period') return 'คาบไม่อยู่ในตารางสอน';
+  if (reason === 'invalid_period') return 'หมายเลขคาบไม่ถูกต้อง';
+  return 'วันที่อยู่นอกปฏิทิน';
+}
+
+function renderAttendanceAuditNotice(data) {
+  var notice = document.getElementById('attendanceAuditNotice');
+  if (!notice) return;
+  var audit = data && data.attendance_audit;
+  if (!audit || (!(audit.unmatched_count > 0) && !(audit.duplicate_count > 0))) {
+    notice.style.display = 'none';
+    notice.innerHTML = '';
+    return;
+  }
+  var summaryParts = [];
+  if (audit.outside_calendar_count > 0) summaryParts.push('วันที่อยู่นอกปฏิทิน ' + audit.outside_calendar_count + ' รายการ');
+  if (audit.unscheduled_period_count > 0) summaryParts.push('คาบไม่ตรงตารางสอน ' + audit.unscheduled_period_count + ' รายการ');
+  if (audit.invalid_period_count > 0) summaryParts.push('คาบไม่ถูกต้อง ' + audit.invalid_period_count + ' รายการ');
+  if (audit.duplicate_count > 0) summaryParts.push('พบรายการซ้ำ ' + audit.duplicate_count + ' จุด');
+
+  var rowsHtml = '';
+  (audit.unmatched_items || []).forEach(function(item) {
+    rowsHtml += '<tr><td>' + escHtml(item.full_name) + '</td><td>' + escHtml(formatShortThaiDate(item.date)) +
+      '</td><td>' + escHtml(item.period) + '</td><td>' + escHtml(item.status) +
+      '</td><td>' + escHtml(attendanceAuditReasonLabel(item.reason)) + '</td></tr>';
+  });
+  (audit.duplicate_items || []).forEach(function(item) {
+    rowsHtml += '<tr><td>' + escHtml(item.full_name) + '</td><td>' + escHtml(formatShortThaiDate(item.date)) +
+      '</td><td>' + escHtml(item.period) + '</td><td>' + escHtml((item.statuses || []).join(', ')) +
+      '</td><td>รายการซ้ำ (' + Number(item.count || 0) + ' แถว)</td></tr>';
+  });
+
+  notice.innerHTML = '<div><strong>ตรวจสอบประวัติเวลาเรียน:</strong> ' + escHtml(summaryParts.join(' · ')) +
+    ' <span style="font-size:12px">(ระบบเก็บรักษาข้อมูลเดิมไว้และไม่ลบหรือรวมอัตโนมัติ)</span></div>' +
+    (rowsHtml ? '<details class="attendance-audit-details"><summary>ดูรายละเอียดรายการที่ควรตรวจสอบ</summary>' +
+      '<div style="overflow-x:auto"><table><thead><tr><th>นักเรียน</th><th>วันที่</th><th>คาบ</th><th>สถานะ</th><th>สาเหตุ</th></tr></thead><tbody>' +
+      rowsHtml + '</tbody></table></div></details>' : '');
+  notice.style.display = 'block';
+}
+
 function renderGrid(data) {
   document.getElementById('loadingMsg').style.display = 'none';
 
@@ -397,25 +463,39 @@ function renderGrid(data) {
   document.getElementById('termControls').style.display = primary ? 'inline-flex' : 'none';
   if (primary) document.getElementById('semesterSelect').value = currentSemester;
   document.getElementById('academicYearLabel').textContent = currentAcademicYear ? 'ปีการศึกษา ' + currentAcademicYear : '';
+  var dateRangeEl = document.getElementById('termDateRange');
+  if (dateRangeEl) {
+    if (primary && data.term_configured && data.term_start_date && data.term_end_date) {
+      dateRangeEl.textContent = formatShortThaiDate(data.term_start_date) + ' – ' + formatShortThaiDate(data.term_end_date);
+      dateRangeEl.style.display = 'inline';
+    } else {
+      dateRangeEl.textContent = '';
+      dateRangeEl.style.display = 'none';
+    }
+  }
+  var semesterMarkBtn = document.getElementById('markSemesterPresentBtn');
+  if (semesterMarkBtn && !semesterMarkLoading) semesterMarkBtn.textContent = getSemesterMarkButtonLabel(data);
+
   document.getElementById('pageHeading').textContent =
     'การเข้าเรียน — ' + (cls.class_label || fmtCls(cls.level, cls.section)) + ' — ' + (subj.subject_name || '');
   document.getElementById('weekLabel').textContent = 'สัปดาห์ที่ ' + data.week;
   var termNotice = document.getElementById('termUnconfiguredNotice');
   termNotice.style.display = data.term_configured ? 'none' : 'block';
-  termNotice.textContent = data.term_configured ? '' : 'ยังไม่ได้กำหนดปฏิทินภาคเรียนที่ ' + currentSemester + ' กรุณาให้ผู้ดูแลระบบกำหนดปฏิทินก่อนบันทึกข้อมูล';
+  termNotice.textContent = data.term_configured ? '' : 'ยังไม่ได้กำหนดปฏิทินภาคเรียนที่ ' + currentSemester + ' กรุณาให้ผู้ดูแลระบบตั้งค่าวันเปิด–ปิดภาคเรียนที่หน้า "ข้อมูลโรงเรียน > ปฏิทินภาคเรียน" ก่อนบันทึกเวลาเรียน';
+  renderAttendanceAuditNotice(data);
 
   var readonlyNotice = document.getElementById('readonlyNotice');
   var saveBar = document.getElementById('saveBar');
   var hasSchedule = (data.schedule_entries || []).length > 0;
-  document.getElementById('scheduleEmpty').style.display = hasSchedule ? 'none' : 'block';
+  document.getElementById('scheduleEmpty').style.display = data.term_configured && !hasSchedule ? 'block' : 'none';
   document.getElementById('openScheduleEmptyBtn').style.display = data.can_edit ? '' : 'none';
-  document.getElementById('weekEmpty').style.display = hasSchedule && !data.sessions.length ? 'block' : 'none';
+  document.getElementById('weekEmpty').style.display = data.term_configured && hasSchedule && !data.sessions.length ? 'block' : 'none';
   document.getElementById('openScheduleBtn').style.display = data.can_edit ? '' : 'none';
   if (data.can_edit) {
     readonlyNotice.style.display = 'none';
     saveBar.style.display = hasSchedule ? 'flex' : 'none';
   } else {
-    readonlyNotice.style.display = 'block';
+    readonlyNotice.style.display = data.term_configured ? 'block' : 'none';
     saveBar.style.display = 'none';
   }
 
@@ -536,7 +616,7 @@ function setSemesterMarkLoading(isLoading) {
     button.innerHTML = '<span class="button-inline-spinner" aria-hidden="true"></span>กำลังเช็คทั้งภาคเรียน...';
   } else {
     button.removeAttribute('aria-busy');
-    button.textContent = '✓ เช็คช่องว่างทั้งภาคเรียนว่ามาเรียน';
+    button.textContent = getSemesterMarkButtonLabel();
   }
 }
 

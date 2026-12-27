@@ -640,3 +640,187 @@ test('database setup appends missing schedule columns without changing existing 
   assert.deepEqual(rows[0], scheduleHeaders);
   assert.deepEqual(rows[1], ['existing', 'class_a']);
 });
+
+test('attendance audit flags unmatched/duplicate rows without mutating data or flagging valid term 2 rows', () => {
+  const { context, tables, sheets } = harness();
+  tables.Classes[0].level = 'ป.4';
+  tables.AcademicTerms = [
+    { academic_year: '2569', semester: '1', start_date: '2026-05-18', end_date: '2026-05-22', required_attendance_days: '' },
+    { academic_year: '2569', semester: '2', start_date: '2026-11-02', end_date: '2026-11-06', required_attendance_days: '' },
+  ];
+  context.serverSaveSubjectSchedule('token', 'class_a', 'math', [{ day_of_week: 'MON', period: 1 }], false, '1', '2569');
+  context.serverSaveSubjectSchedule('token', 'class_a', 'math', [{ day_of_week: 'TUE', period: 2 }], false, '2', '2569');
+
+  sheets.Attendance.rows.push(
+    ['t1_a', 'student_a', 'math', '2026-05-18', 1, '/', 'teacher_a', ''],
+    ['t1_dup', 'student_a', 'math', '2026-05-18', 1, 'ล', 'teacher_a', ''], // duplicate in term 1
+    ['t2_valid', 'student_a', 'math', '2026-11-03', 2, 'ข', 'teacher_a', ''], // valid term 2
+    ['unsched', 'student_a', 'math', '2026-05-19', 4, '/', 'teacher_a', ''], // inside term 1 dates, unscheduled period
+    ['outside', 'student_a', 'math', '2026-10-15', 1, '/', 'teacher_a', ''], // outside both calendars
+  );
+  const beforeCount = sheets.Attendance.rows.length;
+  const term1 = context.getAttendanceData('token', 'class_a', 'math', 1, '1', '2569');
+  assert.equal(sheets.Attendance.rows.length, beforeCount);
+  assert.equal(term1.yearly.student_a.present, 1);
+  assert.equal(term1.yearly.student_a.leave, 0); // duplicate must not double-count
+  assert.equal(term1.attendance_audit.duplicate_count, 1);
+  assert.equal(term1.attendance_audit.unscheduled_period_count, 1);
+  assert.equal(term1.attendance_audit.outside_calendar_count, 1);
+  assert.equal(term1.attendance_audit.unmatched_count, 2);
+});
+
+test('primary report book computes exact annual attendance percentage and unchecked count separately from absent', () => {
+  const { context, tables, sheets } = harness();
+  vm.runInContext(fs.readFileSync(path.join(root, 'teacher', 'report.gs'), 'utf8'), context);
+  tables.Classes[0].level = 'ป.4';
+  tables.Students = [
+    { student_id: 's1', class_id: 'class_a', seq_no: 1, full_name: 'นักเรียน 1' },
+    { student_id: 's2', class_id: 'class_a', seq_no: 2, full_name: 'นักเรียน 2' },
+    { student_id: 's3', class_id: 'class_a', seq_no: 3, full_name: 'นักเรียน 3' },
+  ];
+  tables.AcademicTerms = [
+    { academic_year: '2569', semester: '1', start_date: '2026-05-18', end_date: '2026-05-22', required_attendance_days: '' }, // 1 week
+    { academic_year: '2569', semester: '2', start_date: '2026-11-02', end_date: '2026-11-06', required_attendance_days: '' }, // 1 week
+  ];
+  // 2 periods per term = 4 scheduled periods per student for the year
+  const sched = [{ day_of_week: 'MON', period: 1 }, { day_of_week: 'TUE', period: 1 }];
+  context.serverSaveSubjectSchedule('token', 'class_a', 'math', sched, false, '1', '2569');
+  context.serverSaveSubjectSchedule('token', 'class_a', 'math', sched, false, '2', '2569');
+  sheets.Attendance.rows.push(
+    // s1: 3 present, 1 absent -> 75.00%, 0 unchecked
+    ['a1', 's1', 'math', '2026-05-18', 1, '/', 'teacher_a', ''],
+    ['a2', 's1', 'math', '2026-05-19', 1, '/', 'teacher_a', ''],
+    ['a3', 's1', 'math', '2026-11-02', 1, '/', 'teacher_a', ''],
+    ['a4', 's1', 'math', '2026-11-03', 1, 'ข', 'teacher_a', ''],
+    // s2: 1 present, 3 blank -> 25.00%, 0 absent, 3 unchecked
+    ['b1', 's2', 'math', '2026-05-18', 1, '/', 'teacher_a', ''],
+  );
+  context.getReportData = () => ({
+    school_info: { academic_year: '2569', semester: '1' },
+    class_info: { class_id: 'class_a', level: 'ป.4', section: '1' },
+    subject_info: { subject_id: 'math', subject_name: 'คณิตศาสตร์' },
+  });
+  const book = context.getReportBookData('token', 'class_a', 'math');
+  assert.equal(book.attendance_terms['1'].scheduled_sessions, 2);
+  assert.equal(book.attendance_terms['2'].scheduled_sessions, 2);
+  const s1 = book.attendance_annual_summary.find(row => row.student_id === 's1');
+  const s2 = book.attendance_annual_summary.find(row => row.student_id === 's2');
+  const s3 = book.attendance_annual_summary.find(row => row.student_id === 's3');
+  assert.equal(s1.present, 3); assert.equal(s1.absent, 1); assert.equal(s1.unchecked, 0); assert.equal(s1.attendance_pct, 75);
+  assert.equal(s2.present, 1); assert.equal(s2.absent, 0); assert.equal(s2.unchecked, 3); assert.equal(s2.attendance_pct, 25);
+  assert.equal(s3.present, 0); assert.equal(s3.absent, 0); assert.equal(s3.unchecked, 4); assert.equal(s3.attendance_pct, '');
+
+  // Verify secondary class stays single-term (attendance_terms = null)
+  tables.Classes[0].level = 'ม.1';
+  context.getReportData = () => ({
+    school_info: { academic_year: '2569', semester: '1' },
+    class_info: { class_id: 'class_a', level: 'ม.1', section: '1' },
+    subject_info: { subject_id: 'math', subject_name: 'คณิตศาสตร์' },
+  });
+  const secBook = context.getReportBookData('token', 'class_a', 'math');
+  assert.equal(secBook.attendance_terms, null);
+});
+
+test('primary annual report HTML renders unchecked column, percentage, and missing calendar notice', () => {
+  const html = fs.readFileSync(path.join(root, 'teacher', 'class_report.html'), 'utf8');
+  const script = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].at(-1)[1]
+    .replace(/<\?[\s\S]*?\?>/g, 'x').replace(/loadReport\(\);\s*$/, '');
+  const context = vm.createContext({ Math, Number, String, Date, Array, Object, setTimeout: () => {} });
+  vm.runInContext(script, context);
+  context.referenceShell = (_n, body) => body;
+  context.standardReportSectionHeading = (_d, title) => `<h2>${title}</h2>`;
+  context.attendanceHolidayNote = () => '';
+
+  const annual = context.pageAttendanceAnnualSummary({
+    attendance_terms: {
+      '1': { configured: true, scheduled_sessions: 100, sessions: [], students: [], holiday_notes: [] },
+      '2': { configured: true, scheduled_sessions: 100, sessions: [], students: [], holiday_notes: [] },
+    },
+    attendance_annual_summary: [
+      { student_id: 's1', seq_no: 1, student_code: '1', full_name: 'คนที่ 1', term1: { present: 98, leave: 1, absent: 1 }, term2: { present: 97, leave: 2, absent: 1 }, present: 195, leave: 3, absent: 2, total: 200, scheduled: 200, unchecked: 0, attendance_pct: 97.5 },
+      { student_id: 's2', seq_no: 2, student_code: '2', full_name: 'คนที่ 2', term1: { present: 95, leave: 3, absent: 2 }, term2: { present: 96, leave: 1, absent: 3 }, present: 191, leave: 4, absent: 5, total: 200, scheduled: 200, unchecked: 0, attendance_pct: 95.5 },
+      { student_id: 's3', seq_no: 3, student_code: '3', full_name: 'คนที่ 3', term1: { present: 100, leave: 0, absent: 0 }, term2: { present: 99, leave: 1, absent: 0 }, present: 199, leave: 1, absent: 0, total: 200, scheduled: 200, unchecked: 0, attendance_pct: 99.5 },
+    ],
+    class_info: {}, subject_info: {}, school_info: {},
+  }, 1);
+  assert.match(annual, /ยังไม่เช็ค/);
+  assert.match(annual, /ร้อยละที่มา/);
+  assert.match(annual, /97\.50/);
+  assert.match(annual, /95\.50/);
+  assert.match(annual, /99\.50/);
+  assert.match(annual, /รวมทั้งปี 200 คาบ/);
+  assert.match(annual, /ช่องที่ยังไม่เช็คแยกจากสถานะขาด/);
+
+  const unscheduled = context.pageReferenceAttendanceChunk({
+    _attendance_semester: '2', _attendance_configured: true, attendance_students: [],
+  }, 2, [], 0, true);
+  assert.match(unscheduled, /ยังไม่ได้ตั้งค่าตารางเรียนสำหรับภาคเรียนที่ 2/);
+
+  const missingTerm = context.pageAttendanceAnnualSummary({
+    attendance_terms: {
+      '1': { configured: true, scheduled_sessions: 100, sessions: [], students: [], holiday_notes: [] },
+      '2': { configured: false, scheduled_sessions: 0, sessions: [], students: [], holiday_notes: [] },
+    },
+    attendance_annual_summary: [],
+    class_info: {}, subject_info: {}, school_info: {},
+  }, 1);
+  assert.match(missingTerm, /ปฏิทินยังไม่ครบ/);
+  assert.match(missingTerm, /ภาคเรียนที่ 2/);
+});
+
+test('attendance UI shows term date range, semester-labeled mark button, clear unconfigured state, and audit notice', () => {
+  const html = fs.readFileSync(path.join(root, 'teacher', 'class_attendance.html'), 'utf8');
+  const script = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].at(-1)[1]
+    .replace(/<\?[\s\S]*?\?>/g, 'null')
+    .replace(/buildWeekSelect\(\);\s*loadAttendance\(\);\s*$/, '');
+  const elements = {};
+  const makeEl = id => ({
+    id, textContent: '', innerHTML: '', value: '', style: {}, className: '',
+    addEventListener: () => {}, appendChild: () => {}, setAttribute: () => {},
+  });
+  const context = vm.createContext({
+    Date, Math, Number, String, Object, Array, JSON, setTimeout: () => {},
+    window: { addEventListener: () => {} },
+    document: {
+      getElementById: id => elements[id] || (elements[id] = makeEl(id)),
+      createElement: () => makeEl('el'),
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+    },
+  });
+  vm.runInContext(script, context);
+  context.refreshAttendanceWeeklyTotals = () => {};
+
+  context.renderGrid({
+    class_info: { level: 'ป.4', section: '1', class_label: 'ป.4/1' },
+    subject_info: { subject_name: 'คณิตศาสตร์' },
+    semester: '2', academic_year: '2569', week: 1,
+    term_configured: true, can_edit: true,
+    term_start_date: '2026-11-02', term_end_date: '2027-03-31',
+    schedule_entries: [{ day_of_week: 'MON', period: 1 }],
+    sessions: [], students: [], attendance: {}, yearly: {},
+    attendance_audit: {
+      unmatched_count: 1, outside_calendar_count: 1, unscheduled_period_count: 0, invalid_period_count: 0,
+      duplicate_count: 1,
+      unmatched_items: [{ full_name: 'เด็กทดสอบ', date: '2026-10-15', period: 1, status: '/', reason: 'outside_calendar' }],
+      duplicate_items: [{ full_name: 'เด็กทดสอบ', date: '2026-11-02', period: 1, statuses: ['/', 'ล'], count: 2 }],
+    },
+  });
+  assert.equal(elements.termDateRange.style.display, 'inline');
+  assert.match(elements.termDateRange.textContent, /2 พ\.ย\. 2569 – 31 มี\.ค\. 2570/);
+  assert.match(elements.markSemesterPresentBtn.textContent, /ภาคเรียนที่ 2/);
+  assert.equal(elements.attendanceAuditNotice.style.display, 'block');
+  assert.match(elements.attendanceAuditNotice.innerHTML, /รายการซ้ำ/);
+
+  context.renderGrid({
+    class_info: { level: 'ป.4', section: '1', class_label: 'ป.4/1' },
+    subject_info: { subject_name: 'คณิตศาสตร์' },
+    semester: '2', academic_year: '2569', week: 1,
+    term_configured: false, can_edit: false,
+    schedule_entries: [], sessions: [], students: [], attendance: {}, yearly: {},
+  });
+  assert.equal(elements.readonlyNotice.style.display, 'none');
+  assert.equal(elements.termUnconfiguredNotice.style.display, 'block');
+  assert.equal(elements.scheduleEmpty.style.display, 'none');
+  assert.match(elements.termUnconfiguredNotice.textContent, /ข้อมูลโรงเรียน/);
+});
