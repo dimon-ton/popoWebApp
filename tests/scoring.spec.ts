@@ -485,6 +485,18 @@ test.describe('US-013: Cover report aggregates', () => {
         total: totals[i - 1],
       });
     }
+    await seedTestCharacteristics({
+      student_id: 'test_student_us013_c1_1',
+      subject_id: subjectId,
+      updated_by: teacherId,
+      values: [7, 7, 6, 6, 6, 6, 6, 6],
+    });
+    await seedTestReadThinkWrite({
+      student_id: 'test_student_us013_c1_1',
+      subject_id: subjectId,
+      updated_by: teacherId,
+      values: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7],
+    });
   });
 
   test.afterAll(async () => {
@@ -527,6 +539,26 @@ test.describe('US-013: Cover report aggregates', () => {
     await expect(page.locator('#reportContent')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('#devActivityCard')).toHaveCount(0);
     await expect(page.locator('select.dev-result-select')).toHaveCount(0);
+  });
+
+  test('US-013: rubric report rows keep normal values on one line', async ({ page }) => {
+    await page.goto(`${url}?page=class_report&class_id=${classId}&subject_id=${subjectId}`);
+
+    await expect(page.locator('#reportContent')).toBeVisible({ timeout: 20_000 });
+    const rubricTables = page.locator('.rubric-grid-table');
+    await expect(rubricTables).toHaveCount(2, { timeout: 15_000 });
+
+    const firstResult = rubricTables.first().locator('tbody .rubric-result-column').first();
+    await expect(firstResult).toHaveText('ผ่านเกณฑ์');
+    const layout = await firstResult.evaluate((cell: HTMLElement) => ({
+      whiteSpace: getComputedStyle(cell).whiteSpace,
+      width: cell.getBoundingClientRect().width,
+      rowHeight: cell.parentElement?.getBoundingClientRect().height || 0,
+    }));
+
+    expect(layout.whiteSpace).toBe('nowrap');
+    expect(layout.width).toBeGreaterThanOrEqual(75);
+    expect(layout.rowHeight).toBeLessThanOrEqual(24);
   });
 });
 

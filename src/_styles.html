@@ -2919,20 +2919,25 @@ body.page-class-report {
       height: 5.6mm;
       padding: .5mm .8mm;
     }
+    .page-class-report :is(.rubric-grid-table, .attendance-table, .score-grid-table) tbody td:not(.left),
+    .page-class-report .form-summary-table tbody td {
+      white-space: nowrap;
+      overflow-wrap: normal;
+    }
     .page-class-report .rubric-grid-table th,
     .page-class-report .rubric-grid-table td {
       height: 4.8mm;
       padding: .35mm .6mm;
     }
     .page-class-report .rubric-grid-table .rubric-total-column {
-      min-width: 10mm;
+      min-width: 12mm;
       text-align: center;
       white-space: nowrap;
       word-break: keep-all;
       overflow-wrap: normal;
     }
     .page-class-report .rubric-grid-table .rubric-result-column {
-      min-width: 18mm;
+      min-width: 22mm;
       text-align: center;
       white-space: nowrap;
       word-break: keep-all;
