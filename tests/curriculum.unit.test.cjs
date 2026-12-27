@@ -364,3 +364,9 @@ test('missing curriculum tabs are created once under the database lock', () => {
   assert.deepEqual(Object.keys(tabs).sort(), ['LearningOutcomeScores', 'LearningOutcomes', 'TermAssessments']);
   assert.equal(locks, 1);
 });
+
+test('P1-P3 curriculum PP5 report hides page numbers like standard reports', () => {
+  const styles = fs.readFileSync(path.join(__dirname, '..', 'src', '_styles.html'), 'utf8');
+  assert.match(styles, /\.page-class-report \.form-page \.page-number\s*\{\s*display:\s*none;\s*\}/);
+  assert.doesNotMatch(styles, /\.curriculum-page\s+\.page-number\s*\{\s*display:\s*block;/);
+});
