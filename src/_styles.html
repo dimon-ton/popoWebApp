@@ -3042,13 +3042,18 @@ body.page-class-report {
       text-align: left;
       background: #fff;
     }
+    .page-class-report .a4-page.cover-page { padding-top: 11mm; padding-bottom: 8mm; }
+    .page-class-report .cover-page .report-school-logo { width: 22mm; height: 22mm; margin: 1mm auto 4mm; }
     .page-class-report .cover-page .form-title { font-size: 17px; }
     .page-class-report .curriculum-cover .form-title { font-size: 20px; }
     .page-class-report .cover-page .form-meta { font-size: 14px; }
     .page-class-report .cover-page .form-summary-table { font-size: 13px; }
-    .page-class-report .cover-page .approval-heading { font-size: 20px; }
-    .page-class-report .cover-page .approval-layout { font-size: 14px; margin-top: 3mm; }
-    .page-class-report .cover-page .approval-line { margin: 3mm 0; }
+    .page-class-report .cover-page .approval-heading { font-size: 19px; margin-top: 3.5mm; }
+    .page-class-report .cover-page .approval-layout { font-size: 14px; margin-top: 2mm; }
+    .page-class-report .cover-page .approval-line { margin: 2.2mm 0 1.5mm; }
+    .page-class-report .cover-page .approval-rule { height: 4.5mm; }
+    .page-class-report .cover-page .approval-role { margin-bottom: 2mm; }
+    .page-class-report .cover-page .check-row { margin-top: 3mm; }
     .page-class-report .attendance-table {
       font-size: 10.5px;
       line-height: 1.12;
@@ -3154,6 +3159,8 @@ body.page-class-report {
     @media print {html:has(body.page-class-report),
 body.page-class-report {
         width: 210mm;
+        margin: 0 !important;
+        padding: 0 !important;
         background: #fff !important;
       }
       .page-class-report .navbar,
